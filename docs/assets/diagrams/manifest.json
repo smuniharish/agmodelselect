@@ -1,0 +1,17 @@
+{
+  "mermaidVersion": "12.2.0",
+  "renderOptions": {
+    "scale": 2,
+    "background": "white"
+  },
+  "configChecksum": "368285a037f89a1d8f942f9075a7fd19bdc3a15992cdd1290df4df5a7996fdf8",
+  "sources": {
+    "architecture-overview.mmd": "eacae415183a4a629329ff0805356c2515b95d87eef2af7dd015caa5cb969d81",
+    "decision-flow.mmd": "aaefecbda378b0e2196a13403b1017002698a9634403d7b9c2eaa91b0367d649",
+    "execution-flow.mmd": "227eb207c1183554b7859b843d8f4ea0164c4d6998d4c14f4db04adaba9039a0",
+    "integration-boundary.mmd": "b229cd7a32c57da9b78f754cda69a62cb150586abe6acde8929561529cc08873",
+    "lifecycle.mmd": "7a1cc1edf41a77e3e52a82a1f82dd991ed727f92c690b75e80e41accf8eb5e89",
+    "persistence-reattachment.mmd": "fbb310958fd070cf836c0b64156baaac2abe1e0ad22ed0e4eba304952302a850",
+    "selection-pipeline.mmd": "483bf21e3d3151fd88c51713d247225bceb6a4ce93242ed71db4dd304c4006c2"
+  }
+}

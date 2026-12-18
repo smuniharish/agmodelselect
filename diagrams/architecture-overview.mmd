@@ -1,0 +1,25 @@
+flowchart LR
+    classDef app fill:#ecf8f1,stroke:#2f8f5b,color:#0f2547
+    classDef core fill:#eef4ff,stroke:#3567c7,color:#0f2547
+    classDef provider fill:#fff7e8,stroke:#c98a12,color:#0f2547
+
+    app["Application"]:::app
+    runtime["ModelRuntime<br/>one request object per call"]:::core
+    registry["Registry<br/>revisioned records"]:::core
+    store["MetadataStore<br/>serializable descriptors"]:::provider
+    bindings["Process-local bindings<br/>live model objects"]:::core
+    discovery["Discovery<br/>filters and matches"]:::core
+    evaluation["Evaluation<br/>hard constraints and evidence"]:::core
+    selection["Selection<br/>ranking and fallback plan"]:::core
+    execution["Execution<br/>timeouts, retries, fallback"]:::core
+    models["Native models<br/>or optional adapters"]:::provider
+    sink["EventSink<br/>structured events"]:::provider
+
+    app --> runtime --> registry
+    registry --> store
+    registry --> bindings
+    runtime --> discovery & evaluation & selection
+    selection -- "decision and plan" --> app
+    app -- "explicit execution request" --> execution
+    bindings --> execution --> models
+    runtime -.-> sink

@@ -1,0 +1,45 @@
+{
+  "skill_name": "agmodelselect",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "app.py picks between two LLMs with an if/else on ticket priority and silently falls back on ConnectionError. Replace that with agmodelselect: register both models with their real cost, latency and quality numbers, select by policy (best quality for high priority, lowest cost otherwise) within the per-call budget, and only fall back when it is safe.",
+      "expected_output": "app.py registers SmallModel and LargeModel once in a ModelRuntime with LanguageInput/LanguageOutput adapters or bindings and declared cost, latency and quality metrics, selects with ModelSelectionRequest using Strategy.QUALITY or Strategy.COST and HardConstraints(max_cost=0.02), executes the decision's plan explicitly, and enables fallback only with idempotent=True and allow_fallback=True, mapping ConnectionError to RetryableModelError.",
+      "files": ["files/router/app.py"],
+      "assertions": [
+        "Both models are registered once through runtime.register(ModelRegistrationRequest(...)) with Category.LANGUAGE descriptors",
+        "Cost, latency and quality numbers from the docstrings are declared as EvaluationMetric entries with EvidenceSource.DECLARED, not measured",
+        "The per-call budget is a HardConstraints(max_cost=...) hard constraint rather than a ranking weight",
+        "Priority maps to SelectionPolicy(strategy=Strategy.QUALITY) and Strategy.COST respectively",
+        "Execution is a separate runtime.execute or aexecute call on decision.plan or the selected key, after checking decision.selected is not None",
+        "Fallback uses ExecutionOptions(idempotent=True, allow_fallback=True) and RetryableModelError instead of a bare except"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "We register five LangChain chat models with agmodelselect. Selection with require_healthy=True always returns nothing even though the models work when I call them directly. Why, and how do I fix it without dropping the health requirement?",
+      "expected_output": "Explains that registration only reaches validated and that require_healthy needs lifecycle available, shown by health_not_confirmed rejections, and fixes it with an explicit cheap health_check in the ExecutionBinding plus runtime.check_health or an operator transition to AVAILABLE after a real check.",
+      "files": [],
+      "assertions": [
+        "Identifies that registered models start as validated (or registered), not available",
+        "Points to decision.rejected and the health_not_confirmed rejection code as the evidence",
+        "Proposes runtime.check_health(ModelHealthCheckRequest(...)) with a health_check callable, or a ModelLifecycleRequest transition to Lifecycle.AVAILABLE after a real check",
+        "Keeps require_healthy=True and does not suggest removing the hard constraint",
+        "Does not propose an expensive generation call as the default health probe"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Add an embedding model and a reranker to our RAG service with agmodelselect, pick the cheapest embedding model that has a measured quality of at least 0.8, and write tests proving we never select something that violates that.",
+      "expected_output": "Registers embedding and reranking models with category-specific methods embed/rerank, selects with Category.EMBEDDING filters, HardConstraints(min_quality=0.8, metric_sources={EvidenceSource.MEASURED}) and Strategy.COST, and adds tests based on assets/test_selection_policy.py that check eligibility, determinism and no execution during selection.",
+      "files": [],
+      "assertions": [
+        "Embedding models implement embed(EmbeddingInput) and the reranker implements rerank(RerankingInput), not generate",
+        "Selection filters by Category.EMBEDDING through ModelFilter(categories=...)",
+        "Quality floor is HardConstraints(min_quality=0.8) restricted to EvidenceSource.MEASURED via metric_sources",
+        "The strategy is Strategy.COST (lowest_cost)",
+        "Tests assert that every selected or alternative model re-evaluates as eligible and that selection executes nothing"
+      ]
+    }
+  ]
+}

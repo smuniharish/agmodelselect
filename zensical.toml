@@ -1,0 +1,160 @@
+# Documentation site, built with Zensical: `uv run zensical build --strict`.
+# Preview locally with `uv run zensical serve`.
+
+[project]
+site_name = "AGModelSelect"
+site_description = "Framework-independent LLM model registry, evaluation, selection, and explicit execution. Hard constraints first, honest evidence, explainable decisions."
+site_url = "https://agmodelselect.readthedocs.io/en/latest/"
+site_author = "smuniharish"
+repo_name = "smuniharish/agmodelselect"
+repo_url = "https://github.com/smuniharish/agmodelselect"
+edit_uri = "edit/main/docs/"
+copyright = "Copyright &copy; AGModelSelect contributors. Released under the Apache License 2.0."
+extra_css = ["stylesheets/extra.css"]
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting started" = [
+    "getting-started/index.md",
+    { "Installation" = "getting-started/installation.md" },
+    { "Quickstart" = "getting-started/quickstart.md" },
+  ] },
+  { "User guide" = [
+    "guide/index.md",
+    { "Registration" = "guide/registration.md" },
+    { "Discovery" = "guide/discovery.md" },
+    { "Evaluation" = "guide/evaluation.md" },
+    { "Selection" = "guide/selection.md" },
+    { "Execution" = "guide/execution.md" },
+    { "Lifecycle and health" = "guide/lifecycle.md" },
+    { "Persistence and reattachment" = "guide/persistence.md" },
+    { "Errors and events" = "guide/errors.md" },
+    { "Extending" = "guide/extending.md" },
+  ] },
+  { "Integrations" = "integrations/index.md" },
+  { "Examples" = "examples/index.md" },
+  { "Architecture" = "architecture/index.md" },
+  { "Agent Skills" = [
+    "agent-skills/index.md",
+    { "agmodelselect" = "agent-skills/agmodelselect.md" },
+    { "agmodelselect-extend" = "agent-skills/agmodelselect-extend.md" },
+    { "Install in your agent" = "agent-skills/install.md" },
+    { "Evaluation" = "agent-skills/evaluation.md" },
+  ] },
+  { "Security" = "security.md" },
+  { "Benchmarks" = "benchmarks.md" },
+  { "API reference" = [
+    "api/index.md",
+    { "Runtime" = "api/runtime.md" },
+    { "Registration and lifecycle" = "api/registration.md" },
+    { "Discovery and matching" = "api/discovery.md" },
+    { "Evaluation and selection" = "api/selection.md" },
+    { "Execution" = "api/execution.md" },
+    { "Persistence" = "api/persistence.md" },
+    { "Observability" = "api/observability.md" },
+    { "Errors" = "api/errors.md" },
+    { "Integrations" = "api/integrations.md" },
+    { "Ecosystem integrations" = "api/ecosystem.md" },
+  ] },
+  { "Project" = [
+    { "Changelog" = "changelog.md" },
+    { "Contributing" = "development/contributing.md" },
+    { "Testing" = "development/testing.md" },
+  ] },
+]
+
+# `zensical build --strict` fails on any of these.
+[project.validation]
+invalid_links = true
+invalid_link_anchors = true
+unresolved_references = true
+unresolved_footnotes = true
+unused_definitions = true
+unused_footnotes = true
+shadowed_definitions = true
+shadowed_footnotes = true
+
+[project.theme]
+font = false
+logo = "assets/logo.svg"
+favicon = "assets/logo.svg"
+icon.repo = "fontawesome/brands/github"
+features = [
+  "content.action.edit",
+  "content.code.annotate",
+  "content.code.copy",
+  "content.tabs.link",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "search.share",
+  "search.suggest",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "indigo"
+accent = "cyan"
+toggle.icon = "material/weather-night"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "indigo"
+accent = "cyan"
+toggle.icon = "material/weather-sunny"
+toggle.name = "Switch to light mode"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/smuniharish/agmodelselect"
+name = "AGModelSelect on GitHub"
+
+# Click a diagram to open it full size, with zoom.
+[project.plugins.glightbox]
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["src"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style = "google"
+extensions = [{ griffe_pydantic = { schema = false } }]
+show_source = false
+show_root_heading = true
+show_root_full_path = false
+show_symbol_type_heading = true
+merge_init_into_class = true
+separate_signature = true
+show_signature_annotations = true
+signature_crossrefs = true
+members_order = "source"
+heading_level = 3
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.betterem = {}
+pymdownx.details = {}
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.snippets.base_path = ["."]
+pymdownx.snippets.check_paths = true
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true

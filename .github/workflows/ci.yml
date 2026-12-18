@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  # The release workflow runs this whole suite before it builds distributions.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Jobs select `--group dev` or `--group docs` rather than every group so the
+# test and documentation dependency sets remain explicit.
+jobs:
+  lint:
+    name: Lint and type check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked --all-extras --group dev
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pyrefly check
+      - run: uv lock --check
+
+  test:
+    name: Test on Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+      - run: uv sync --locked --all-extras --group dev
+      # Warnings are errors (pyproject.toml), and coverage must stay above the floor.
+      - run: uv run pytest --cov --cov-report=term-missing
+
+  lowest:
+    name: Test with the lowest supported dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --resolution lowest-direct --all-extras --group dev
+      - run: uv run --no-sync pytest
+
+  package:
+    name: Build and smoke-test the package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv build
+      - run: uvx twine check --strict dist/*
+      - name: Verify the core wheel without a framework
+        run: |
+          uv venv --no-project "$RUNNER_TEMP/wheel"
+          uv pip install --python "$RUNNER_TEMP/wheel" dist/*.whl
+          "$RUNNER_TEMP/wheel/bin/python" -c "import importlib.util as u, agmodelselect; assert all(u.find_spec(m) is not None for m in ('agxai', 'feedback_manager', 'resourcera', 'sufficiency_engine')); assert all(u.find_spec(m) is None for m in ('langchain_core', 'agno', 'openai')); assert agmodelselect.ModelRuntime()"
+          "$RUNNER_TEMP/wheel/bin/python" examples/quickstart.py
+          "$RUNNER_TEMP/wheel/bin/python" examples/local_models.py
+          "$RUNNER_TEMP/wheel/bin/python" agmodelselect-skills/skills/agmodelselect/scripts/verify_setup.py
+          "$RUNNER_TEMP/wheel/bin/python" agmodelselect-skills/skills/agmodelselect-extend/scripts/check_store.py store_template:create_store --path agmodelselect-skills/skills/agmodelselect-extend/assets
+      - name: Install every extra and run the framework examples
+        run: |
+          uv pip install --python "$RUNNER_TEMP/wheel" "dist/agmodelselect-$(uv version --short)-py3-none-any.whl[langchain,agno,openai]"
+          for example in langchain agno; do
+            "$RUNNER_TEMP/wheel/bin/python" examples/optional_models.py "$example"
+          done
+
+  docs:
+    name: Documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+      - run: uv sync --locked --group docs --extra langchain --extra agno --extra openai
+      - run: uv run zensical build --strict
+      - run: uv run python scripts/check_site_links.py
+      - run: node scripts/render-diagrams.mjs --check
