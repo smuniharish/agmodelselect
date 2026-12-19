@@ -17,6 +17,7 @@ All notable changes are listed here. The project follows
 - Added typed language, reasoning, embedding, and reranking categories, discovery, metric evidence, deterministic selection, and
   revision-bound fallback plans.
 - Added sync and async execution, async streaming, health probes, and safe observability hooks.
-- Added optional LangChain, Agno, and OpenAI bridges and runnable examples.
+- Added optional LangChain, Agno, and OpenAI 3.x bridges and runnable examples.
+- Updated the optional OpenAI SDK extra to 3.x and the offline transport example to `httpx2`.
 - Added the documentation site (Zensical, Read the Docs) with diagrams rendered to PNG.
 - Added the `agmodelselect` and `agmodelselect-extend` Agent Skills.

@@ -91,7 +91,7 @@ Optional extras:
 | --- | --- |
 | `langchain` | `langchain_chat` and `langchain_embeddings` with LangChain Core 1.x |
 | `agno` | `agno_agent` with Agno 3.x |
-| `openai` | `openai_responses` with the OpenAI Python SDK 2.x |
+| `openai` | `openai_responses` with the OpenAI Python SDK 3.x |
 | `postgres` | `agmodelselect.stores.postgres` metadata store with psycopg 3 |
 | `redis` | `agmodelselect.stores.redis` metadata store with redis-py 8 |
 

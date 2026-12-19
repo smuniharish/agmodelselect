@@ -70,7 +70,7 @@ PASS  feedback-manager 0.4.0 (>=0.4.0,<0.5 required)
 PASS  pydantic 2.14.4 (>=2.14.4,<3 required)
 PASS  resourcera 0.5.1 (>=0.5.1,<0.6 required)
 PASS  sufficiency-engine 2.0.1 (>=2.0.1,<3 required)
-INFO  optional integrations: langchain-core 1.9.5, agno 3.3.4, openai 2.54.0
+INFO  optional integrations: langchain-core 1.9.5, agno 3.3.4, openai 3.74.1
 PASS  selection picks the best eligible model (primary)
 PASS  hard limits reject violating and unknown metrics with structured reasons
 PASS  selection does not execute any model

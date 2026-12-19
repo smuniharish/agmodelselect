@@ -41,7 +41,7 @@ def run_langchain() -> None:
 
 
 def run_agno() -> None:
-    import httpx
+    import httpx2 as httpx
     from agno.agent import Agent
     from agno.models.openai import OpenAIChat
     from openai import OpenAI

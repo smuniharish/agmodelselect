@@ -131,7 +131,7 @@ def test_installed_agno_agent_uses_mock_provider():
     agent = pytest.importorskip("agno.agent")
     model = pytest.importorskip("agno.models.openai")
     sdk = pytest.importorskip("openai")
-    httpx = pytest.importorskip("httpx")
+    httpx = pytest.importorskip("httpx2")
 
     def completion(request):
         assert request.url.path == "/v1/chat/completions"
@@ -186,7 +186,7 @@ def test_installed_agno_agent_uses_mock_provider():
 
 def test_installed_openai_responses_uses_mock_transport():
     sdk = pytest.importorskip("openai")
-    httpx = pytest.importorskip("httpx")
+    httpx = pytest.importorskip("httpx2")
 
     def respond(request):
         assert request.url.path == "/v1/responses"
