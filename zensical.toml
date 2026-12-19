@@ -3,7 +3,7 @@
 
 [project]
 site_name = "AGModelSelect"
-site_description = "Framework-independent LLM model registry, evaluation, selection, and explicit execution. Hard constraints first, honest evidence, explainable decisions."
+site_description = "Framework-independent LLM deployment registry and explainable model selection."
 site_url = "https://agmodelselect.readthedocs.io/en/latest/"
 site_author = "smuniharish"
 repo_name = "smuniharish/agmodelselect"
@@ -25,13 +25,10 @@ nav = [
     { "Discovery" = "guide/discovery.md" },
     { "Evaluation" = "guide/evaluation.md" },
     { "Selection" = "guide/selection.md" },
-    { "Execution" = "guide/execution.md" },
-    { "Lifecycle and health" = "guide/lifecycle.md" },
-    { "Persistence and reattachment" = "guide/persistence.md" },
-    { "Errors and events" = "guide/errors.md" },
+    { "External evidence" = "guide/evidence.md" },
+    { "Errors" = "guide/errors.md" },
     { "Extending" = "guide/extending.md" },
   ] },
-  { "Integrations" = "integrations/index.md" },
   { "Examples" = "examples/index.md" },
   { "Architecture" = "architecture/index.md" },
   { "Agent Skills" = [
@@ -39,23 +36,9 @@ nav = [
     { "agmodelselect" = "agent-skills/agmodelselect.md" },
     { "agmodelselect-extend" = "agent-skills/agmodelselect-extend.md" },
     { "Install in your agent" = "agent-skills/install.md" },
-    { "Evaluation" = "agent-skills/evaluation.md" },
   ] },
   { "Security" = "security.md" },
-  { "Benchmarks" = "benchmarks.md" },
-  { "API reference" = [
-    "api/index.md",
-    { "Runtime" = "api/runtime.md" },
-    { "Registration and lifecycle" = "api/registration.md" },
-    { "Discovery and matching" = "api/discovery.md" },
-    { "Evaluation and selection" = "api/selection.md" },
-    { "Execution" = "api/execution.md" },
-    { "Persistence" = "api/persistence.md" },
-    { "Observability" = "api/observability.md" },
-    { "Errors" = "api/errors.md" },
-    { "Integrations" = "api/integrations.md" },
-    { "Ecosystem integrations" = "api/ecosystem.md" },
-  ] },
+  { "API reference" = "api/index.md" },
   { "Project" = [
     { "Changelog" = "changelog.md" },
     { "Contributing" = "development/contributing.md" },

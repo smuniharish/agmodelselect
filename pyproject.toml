@@ -4,8 +4,8 @@ build-backend = "uv_build"
 
 [project]
 name = "agmodelselect"
-version = "0.1.0.dev0"
-description = "Framework-independent LLM model registry, evaluation, selection, and execution."
+version = "0.2.0.dev0"
+description = "Framework-independent registry and selection intelligence for LLM deployments."
 readme = "README.md"
 requires-python = ">=3.12,<3.15"
 license = "Apache-2.0"
@@ -16,14 +16,11 @@ keywords = [
   "model-selection",
   "evaluation",
   "llm",
-  "embeddings",
-  "langchain",
-  "agno",
-  "agents",
+  "ranking",
+  "governance",
 ]
 classifiers = [
   "Development Status :: 3 - Alpha",
-  "Framework :: AsyncIO",
   "Intended Audience :: Developers",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
@@ -36,19 +33,8 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "agxai>=2.0.2,<3",
-  "feedback-manager>=0.4.0,<0.5",
   "pydantic>=2.14.4,<3",
-  "resourcera>=0.5.1,<0.6",
-  "sufficiency-engine>=2.0.1,<3",
 ]
-
-[project.optional-dependencies]
-langchain = ["langchain-core>=1.9.5,<2"]
-agno = ["agno>=3.3.4,<4"]
-openai = ["openai>=3,<4"]
-postgres = ["psycopg[binary,pool]>=3.3.10,<4"]
-redis = ["redis>=8.2.1,<9"]
 
 [project.urls]
 Homepage = "https://github.com/smuniharish/agmodelselect"
@@ -82,17 +68,20 @@ source-include = [
   "CODE_OF_CONDUCT.md",
   "CONTRIBUTING.md",
   "SECURITY.md",
+  "agmodelselect-skills/**",
+  "diagrams/**",
   "docs/**",
   "examples/**",
+  "scripts/**",
   "tests/**",
   "uv.lock",
+  "zensical.toml",
 ]
 
 [tool.pytest.ini_options]
 addopts = "-ra --strict-config --strict-markers -m 'not benchmark'"
 testpaths = ["tests"]
-# The integration tests reuse the extend skill's executable store contract.
-pythonpath = ["agmodelselect-skills/skills/agmodelselect-extend/assets"]
+pythonpath = ["."]
 filterwarnings = ["error"]
 markers = ["benchmark: opt-in registry performance measurements"]
 
@@ -138,25 +127,19 @@ runtime-evaluated-base-classes = ["pydantic.BaseModel"]
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
-# Docstring and unused-argument rules apply to the package; examples and tests implement
-# framework and model protocols whose signatures are fixed.
+# Docstring requirements apply to the package rather than examples and tests.
 "examples/**/*.py" = ["ARG", "D", "T201"]
 "scripts/**/*.py" = ["ARG", "D", "T201"]
 "tests/**/*.py" = ["A002", "ARG", "D", "S101", "S105", "S106", "S108"]
 # The opt-in benchmark reports its measurements on stdout.
 "tests/performance/*.py" = ["T201"]
-"agmodelselect-skills/**/scripts/*.py" = ["ARG", "D", "T201"]
-"agmodelselect-skills/**/assets/*.py" = ["ARG", "D"]
-"agmodelselect-skills/**/evals/files/**/*.py" = ["ARG", "D", "T201"]
-# sqlite3 has no identifier quoting; TableName's pattern restricts the interpolated table name.
-"src/agmodelselect/stores/sqlite.py" = ["S608"]
 
 [tool.ruff.format]
 docstring-code-format = true
 
 [tool.pyrefly]
 project-includes = ["src", "tests", "examples", "scripts", "agmodelselect-skills"]
-search-path = ["src", ".", "examples", "tests", "agmodelselect-skills/skills/agmodelselect-extend/assets"]
+search-path = ["src", ".", "examples", "tests"]
 
 [tool.coverage.run]
 branch = true

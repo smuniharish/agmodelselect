@@ -3,6 +3,17 @@
 All notable changes are listed here. The project follows
 [semantic versioning](https://semver.org/).
 
+## 0.2.0.dev0
+
+- Breaking: AGModelSelect now selects LLM deployments only. Register an `LLMProfile` with the
+  original model reference through composition or `SelectableLLM`. `ModelRuntime` is still an alias
+  for the new `AGModelSelect` facade, but old request types and execution methods are removed.
+- Added token pricing, context and output budgets, availability, governance, deployment grouping,
+  scoped benchmark evaluation, external evidence history, and explainable ranking.
+- Removed inference, retries, streaming operations, provider bridges, provider/framework criteria,
+  embedding and reranking contracts, built-in database stores, and required ecosystem packages.
+  Existing deployments must be registered again from application-owned profiles and references.
+
 ## 0.1.0.dev0
 
 - Added required integrations with AGXAI, feedback-manager, Resourcera, and

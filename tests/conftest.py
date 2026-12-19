@@ -1,23 +1,20 @@
+from datetime import UTC, datetime
+
 import pytest
 
-from agmodelselect import Category, LanguageInput, LanguageOutput, ModelDescriptor, ModelKey
-
-
-class Echo:
-    def generate(self, request: LanguageInput) -> LanguageOutput:
-        return LanguageOutput(category=request.category, text=request.prompt)
+from agmodelselect import AGModelSelect, LLMProfile
 
 
 @pytest.fixture
-def echo():
-    return Echo()
+def runtime():
+    return AGModelSelect()
 
 
 @pytest.fixture
-def descriptor():
-    return ModelDescriptor(
-        key=ModelKey(id="echo"),
-        name="Echo",
-        category=Category.LANGUAGE,
-        metadata={"nested": {"labels": ["local"]}},
-    )
+def profile():
+    return LLMProfile(model_id="llm", name="LLM", metadata={"audit": {"labels": ["selection"]}})
+
+
+@pytest.fixture
+def observed():
+    return datetime(2026, 1, 1, tzinfo=UTC)

@@ -1,205 +1,93 @@
-"""The public facade; each operation receives exactly one request."""
+"""Public facade for model registration, evidence, and selection."""
 
-# The facade coordinates internal registry, selection, and execution operations.
-# pylint: disable=protected-access
-
-import asyncio
-import inspect
-from collections.abc import AsyncGenerator
-from dataclasses import dataclass
-
-from .categories import ExecutionOutput
 from .contracts import (
-    DiscoveryMatch,
-    Lifecycle,
     ModelDiscoveryRequest,
     ModelDiscoveryResult,
     ModelEvaluationRequest,
     ModelEvaluationResult,
-    ModelGetRequest,
-    ModelGetResult,
     ModelListRequest,
     ModelListResult,
-    ModelRequirements,
     ModelSelectionRequest,
     ModelSelectionResult,
 )
-from .discovery import capability_ids, matching
-from .errors import AGModelSelectError, ErrorCode, ErrorInfo
-from .evaluation import MetricEvaluator, evaluate
-from .execution import _Execution, invoke_callback, sync_await
-from .observability import Event, EventKind, EventSink, _Events
+from .discovery import _matching
+from .evaluation import _evaluate
 from .operations import (
-    ModelExecutionRequest,
-    ModelExecutionResult,
-    ModelHealthCheckRequest,
-    ModelHealthCheckResult,
-    ModelLifecycleRequest,
-    ModelLifecycleResult,
-    ModelOutput,
+    EvidenceReceipt,
+    ModelGetRequest,
+    ModelGetResult,
+    ModelRecord,
     ModelRegistrationRequest,
-    ModelRegistrationResult,
-    ModelStreamRequest,
     ModelUnregistrationRequest,
-    ModelUnregistrationResult,
     ModelUpdateRequest,
-    ModelUpdateResult,
+    RecordEvidenceRequest,
+    RefreshRequest,
+    RegisteredModel,
 )
-from .persistence import MetadataStore
-from .registry import _HEALTH_STATES, ModelRegistry
-from .selection import select
+from .registry import _ModelRegistry
+from .selection import _select
 
 
-@dataclass(frozen=True, slots=True)
-class RuntimeConfig:
-    """Optional metadata store, metric evaluator, and event sink."""
+class AGModelSelect:
+    """Select from existing LLM deployments without invoking them."""
 
-    store: MetadataStore | None = None
-    evaluator: MetricEvaluator | None = None
-    event_sink: EventSink | None = None
+    def __init__(self) -> None:
+        self._registry = _ModelRegistry()
 
+    def register(self, request: ModelRegistrationRequest) -> RegisteredModel:
+        """Register a model profile and its process-local reference."""
+        return self._registry.register(request)
 
-class ModelRuntime:
-    """Register, discover, evaluate, select, and independently execute models."""
+    def update(self, request: ModelUpdateRequest) -> RegisteredModel:
+        """Update a deployment without deleting its observation history."""
+        return self._registry.update(request)
 
-    def __init__(self, config: RuntimeConfig | None = None) -> None:
-        config = config if config is not None else RuntimeConfig()
-        self._registry = ModelRegistry(config.store)
-        self._events = _Events(config.event_sink)
-        self._execution = _Execution(self._registry, self._events)
-        self._evaluator = config.evaluator
-
-    def register(self, request: ModelRegistrationRequest) -> ModelRegistrationResult:
-        """Register a model."""
-        result = self._registry.register(request)
-        self._events.emit(Event(kind=EventKind.REGISTERED, key=result.model.descriptor.key))
-        return result
+    def unregister(self, request: ModelUnregistrationRequest) -> ModelRecord:
+        """Remove a deployment and its history, releasing the registry reference."""
+        return self._registry.unregister(request.key)
 
     def get(self, request: ModelGetRequest) -> ModelGetResult:
-        """Retrieve a model."""
-        return self._registry.get(request)
-
-    def update(self, request: ModelUpdateRequest) -> ModelUpdateResult:
-        """Update a model."""
-        result = self._registry.update(request)
-        self._events.emit(Event(kind=EventKind.UPDATED, key=result.model.descriptor.key))
-        self._health_event(
-            ModelLifecycleResult(model=result.model, previous=result.previous_lifecycle)
-        )
-        return result
-
-    def unregister(self, request: ModelUnregistrationRequest) -> ModelUnregistrationResult:
-        """Unregister a model."""
-        result = self._registry.unregister(request)
-        self._events.emit(Event(kind=EventKind.UNREGISTERED, key=request.key))
-        return result
+        """Retrieve an exact deployment, its model reference, and its evidence history."""
+        return self._registry.get(request.key)
 
     def list(self, request: ModelListRequest) -> ModelListResult:
-        """List models."""
-        return self._registry.list(request)
-
-    def discover(self, request: ModelDiscoveryRequest) -> ModelDiscoveryResult:
-        """Find models matching filters and optional hard constraints."""
-        rows = matching(self._registry._snapshot(), request.filters)
-        if request.constraints is not None:
-            requirements = ModelRequirements(constraints=request.constraints, task=request.task)
-            rows = [row for row in rows if evaluate(row, requirements).eligible]
-        caps = request.filters.capabilities
-        result = ModelDiscoveryResult(
-            matches=tuple(
-                DiscoveryMatch(
-                    model=entry.model,
-                    matched_capabilities=(caps.required | caps.optional)
-                    & capability_ids(entry.model),
-                    execution_attached=entry.executable,
-                )
+        """List profiles and lifecycle states without returning model references."""
+        rows = _matching(self._registry.snapshot(), request.filters)
+        return ModelListResult(
+            models=tuple(
+                entry.public_record()
                 for entry in rows[request.offset : request.offset + request.limit]
             ),
             total=len(rows),
         )
-        self._events.emit(Event(kind=EventKind.DISCOVERED, count=result.total))
-        return result
+
+    def discover(self, request: ModelDiscoveryRequest) -> ModelDiscoveryResult:
+        """Find eligible deployments without ranking them."""
+        matches = [
+            result
+            for entry in _matching(self._registry.snapshot(), request.filters)
+            if (result := _evaluate(entry, request)).eligible
+        ]
+        return ModelDiscoveryResult(
+            matches=tuple(matches[request.offset : request.offset + request.limit]),
+            total=len(matches),
+        )
 
     def evaluate(self, request: ModelEvaluationRequest) -> ModelEvaluationResult:
-        """Evaluate one model without executing it."""
-        result = evaluate(
-            self._registry._lookup(request.key), request.requirements, self._evaluator
-        )
-        self._events.emit(Event(kind=EventKind.EVALUATED, key=request.key))
-        return result
+        """Evaluate one deployment; return eligibility, checks, and evidence."""
+        return _evaluate(self._registry.lookup(request.key), request)
 
     def select(self, request: ModelSelectionRequest) -> ModelSelectionResult:
-        """Rank eligible models and plan fallbacks without executing any."""
-        result = select(self._registry._snapshot(), request, self._evaluator)
-        key = result.selected.evaluation.model.descriptor.key if result.selected else None
-        self._events.emit(Event(kind=EventKind.SELECTED, key=key, count=len(result.alternatives)))
-        if result.plan and result.plan.alternatives:
-            self._events.emit(
-                Event(kind=EventKind.FALLBACK_PLANNED, key=key, count=len(result.plan.alternatives))
-            )
-        return result
+        """Rank eligible deployments and return the original model references."""
+        return _select(self._registry.snapshot(), request)
 
-    def execute(self, request: ModelExecutionRequest) -> ModelExecutionResult:
-        """Execute synchronously; raises inside a running event loop."""
-        return sync_await(lambda: self._execution.execute(request, prefer_async=False))
+    def record_evidence(self, request: RecordEvidenceRequest) -> EvidenceReceipt:
+        """Append one externally supplied observation."""
+        return self._registry.append(request.key, (request.evidence,))
 
-    async def aexecute(self, request: ModelExecutionRequest) -> ModelExecutionResult:
-        """Execute asynchronously, preferring native async callables."""
-        return await self._execution.execute(request, prefer_async=True)
+    def refresh(self, request: RefreshRequest) -> EvidenceReceipt:
+        """Append a batch of external evidence for one deployment, without external calls."""
+        return self._registry.append(request.key, request.evidence)
 
-    def astream(
-        self, request: ModelStreamRequest
-    ) -> AsyncGenerator[ModelOutput[ExecutionOutput], None]:
-        """Stream outputs from a model with an attached streamer."""
-        return self._execution.stream(request)
 
-    def transition(self, request: ModelLifecycleRequest) -> ModelLifecycleResult:
-        """Change a model's lifecycle state."""
-        result = self._registry.transition(request)
-        self._health_event(result)
-        return result
-
-    def check_health(self, request: ModelHealthCheckRequest) -> ModelHealthCheckResult:
-        """Run the optional health probe synchronously."""
-        return sync_await(lambda: self.acheck_health(request))
-
-    async def acheck_health(self, request: ModelHealthCheckRequest) -> ModelHealthCheckResult:
-        """Run the optional health probe asynchronously."""
-        current = self._registry._lookup(request.key)
-        previous = current.model.lifecycle
-        callback = current.binding.health if current.binding else None
-        if callback is None or previous in (Lifecycle.DISABLED, Lifecycle.UNREGISTERED):
-            return ModelHealthCheckResult(model=current.model, previous=previous, checked=False)
-        guard = asyncio.timeout(request.timeout)
-        try:
-            async with guard:
-                state = await invoke_callback(
-                    callback, request, direct=inspect.iscoroutinefunction(callback)
-                )
-        except TimeoutError:
-            code = ErrorCode.TIMEOUT if guard.expired() else ErrorCode.BACKEND_FAILURE
-        except AGModelSelectError as exc:
-            code = exc.info.code if exc.info.code == ErrorCode.BUSY else ErrorCode.BACKEND_FAILURE
-        except Exception:  # pylint: disable=broad-exception-caught
-            code = ErrorCode.BACKEND_FAILURE
-        else:
-            if guard.expired():
-                code = ErrorCode.TIMEOUT
-            elif not isinstance(state, Lifecycle) or state not in _HEALTH_STATES:
-                code = ErrorCode.INVALID_OUTPUT
-            else:
-                result = self._registry._transition(
-                    ModelLifecycleRequest(key=request.key, state=state), current.stored.revision
-                )
-                self._health_event(result)
-                return ModelHealthCheckResult(model=result.model, previous=previous, checked=True)
-        return ModelHealthCheckResult(
-            model=current.model,
-            previous=previous,
-            checked=True,
-            error=ErrorInfo(code=code, message=f"Health probe failed: {code.value}"),
-        )
-
-    def _health_event(self, result: ModelLifecycleResult) -> None:
-        if result.previous != result.model.lifecycle:
-            self._events.emit(Event(kind=EventKind.HEALTH_CHANGED, key=result.model.descriptor.key))
+ModelRuntime = AGModelSelect

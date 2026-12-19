@@ -12,8 +12,7 @@ build:
       - asdf install uv latest
       - asdf global uv latest
     install:
-      # The API reference does not import optional framework SDKs.
-      - uv sync --locked --group docs --extra langchain --extra agno --extra openai
+      - uv sync --locked --group docs
     build:
       html:
         - uv run --no-sync zensical build --strict

@@ -1,247 +1,116 @@
-"""Concurrency-safe registry with separate process-local execution bindings."""
+"""Concurrency-safe registry snapshots with separate opaque model references."""
 
-from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import RLock
-from typing import Protocol
-from uuid import uuid4
 
-from ._binding import BoundModel, bind
-from .contracts import (
-    Lifecycle,
-    ModelDescriptor,
-    ModelGetRequest,
-    ModelGetResult,
-    ModelKey,
-    ModelListRequest,
-    ModelListResult,
-    ModelRecord,
-)
-from .discovery import matching
-from .errors import AGModelSelectError, ErrorCode, failure
+from ._types import _validated_copy
+from .errors import ErrorCode, failure
+from .evidence import BenchmarkEvidence, EvidenceRecord
 from .operations import (
-    ModelLifecycleRequest,
-    ModelLifecycleResult,
+    EvidenceReceipt,
+    ModelGetResult,
+    ModelRecord,
     ModelRegistrationRequest,
-    ModelRegistrationResult,
-    ModelUnregistrationRequest,
-    ModelUnregistrationResult,
     ModelUpdateRequest,
-    ModelUpdateResult,
+    RegisteredModel,
 )
-from .persistence import (
-    InMemoryMetadataStore,
-    MetadataStore,
-    StorageSnapshotRequest,
-    StorageWriteRequest,
-    StoredModel,
-)
-
-_HEALTH_STATES = frozenset({Lifecycle.AVAILABLE, Lifecycle.DEGRADED, Lifecycle.UNAVAILABLE})
-_BLOCKED = frozenset({Lifecycle.DISABLED, Lifecycle.UNAVAILABLE, Lifecycle.UNREGISTERED})
-_TRANSITIONS = {
-    Lifecycle.REGISTERED: _HEALTH_STATES | {Lifecycle.VALIDATED, Lifecycle.DISABLED},
-    Lifecycle.VALIDATED: _HEALTH_STATES | {Lifecycle.DISABLED},
-    Lifecycle.AVAILABLE: _HEALTH_STATES | {Lifecycle.DISABLED},
-    Lifecycle.DEGRADED: _HEALTH_STATES | {Lifecycle.DISABLED},
-    Lifecycle.UNAVAILABLE: _HEALTH_STATES | {Lifecycle.DISABLED},
-    Lifecycle.DISABLED: frozenset({Lifecycle.REGISTERED, Lifecycle.VALIDATED}),
-    Lifecycle.UNREGISTERED: frozenset(),
-}
+from .profile import Lifecycle, LLMProfile, ModelKey
 
 
 @dataclass(frozen=True, slots=True)
 class _Entry:
-    stored: StoredModel
-    binding: BoundModel | None
+    record: ModelRecord
+    model: object
+    history: tuple[EvidenceRecord, ...] = ()
 
-    @property
-    def model(self) -> ModelRecord:
-        return self.stored.model
+    def public_record(self) -> ModelRecord:
+        return self.record.model_copy(deep=True)
 
-    @property
-    def executable(self) -> bool:
-        return self.binding is not None and self.binding.executable
-
-
-class Registry(Protocol):
-    """Structural CRUD and lifecycle boundary used by registry clients."""
-
-    def register(self, request: ModelRegistrationRequest, /) -> ModelRegistrationResult:
-        """Register a new model key."""
-
-    def update(self, request: ModelUpdateRequest, /) -> ModelUpdateResult:
-        """Replace metadata and optionally live references."""
-
-    def unregister(self, request: ModelUnregistrationRequest, /) -> ModelUnregistrationResult:
-        """Remove a model."""
-
-    def get(self, request: ModelGetRequest, /) -> ModelGetResult:
-        """Retrieve a model."""
-
-    def list(self, request: ModelListRequest, /) -> ModelListResult:
-        """List models that match filters."""
-
-    def transition(self, request: ModelLifecycleRequest, /) -> ModelLifecycleResult:
-        """Change lifecycle state."""
+    def registered_model(self) -> RegisteredModel:
+        return RegisteredModel(
+            profile=self.record.profile.model_copy(deep=True),
+            lifecycle=self.record.lifecycle,
+            model=self.model,
+        )
 
 
-class ModelRegistry:
-    """One runtime's registry; metadata stores can be implemented independently."""
-
-    def __init__(self, store: MetadataStore | None = None) -> None:
-        self._store = store if store is not None else InMemoryMetadataStore()
-        self._bindings: dict[ModelKey, tuple[str, BoundModel]] = {}
+class _ModelRegistry:
+    def __init__(self) -> None:
+        self._entries: dict[ModelKey, _Entry] = {}
         self._lock = RLock()
 
-    def _entry(self, stored: StoredModel) -> _Entry:
-        key = stored.model.descriptor.key
-        live = self._bindings.get(key)
-        if live is not None:
-            if live[0] == stored.revision:
-                return _Entry(stored, live[1])
-            self._bindings.pop(key)
-        return _Entry(stored, None)
-
-    def _lookup(self, key: ModelKey) -> _Entry:
+    def lookup(self, key: ModelKey) -> _Entry:
         with self._lock:
-            stored = _storage_call(self._store.read, ModelGetRequest(key=key))
-            if stored is None:
-                self._bindings.pop(key, None)
-                raise failure(ErrorCode.NOT_FOUND, "Model key is not registered")
-            return self._entry(stored)
+            try:
+                return self._entries[key]
+            except KeyError:
+                raise failure(ErrorCode.NOT_FOUND, "Model key is not registered") from None
 
-    def _snapshot(self) -> tuple[_Entry, ...]:
+    def snapshot(self) -> tuple[_Entry, ...]:
         with self._lock:
-            snapshot = _storage_call(self._store.snapshot, StorageSnapshotRequest())
-            if self._bindings:
-                keys = {row.model.descriptor.key for row in snapshot}
-                for key in self._bindings.keys() - keys:
-                    self._bindings.pop(key)
-            return tuple(self._entry(item) for item in snapshot)
+            return tuple(self._entries.values())
 
-    def _save(
-        self, record: ModelRecord, binding: BoundModel | None, expected: str | None
-    ) -> _Entry:
-        key = record.descriptor.key
-        stored = StoredModel(model=record, revision=uuid4().hex)
-        _storage_call(
-            self._store.write,
-            StorageWriteRequest(key=key, expected_revision=expected, replacement=stored),
-        )
-        if binding is None:
-            self._bindings.pop(key, None)
-        else:
-            self._bindings[key] = (stored.revision, binding)
-        return _Entry(stored, binding)
-
-    def get(self, request: ModelGetRequest) -> ModelGetResult:
-        """Retrieve a model by exact key."""
-        entry = self._lookup(request.key)
-        return ModelGetResult(model=entry.model, execution_attached=entry.executable)
-
-    def list(self, request: ModelListRequest) -> ModelListResult:
-        """List matching models sorted by key."""
-        rows = matching(self._snapshot(), request.filters)
-        return ModelListResult(
-            models=tuple(
-                entry.model for entry in rows[request.offset : request.offset + request.limit]
-            ),
-            total=len(rows),
-        )
-
-    def register(self, request: ModelRegistrationRequest) -> ModelRegistrationResult:
-        """Validate the live contract locally and register a new key."""
-        descriptor = _copy_descriptor(request.descriptor)
-        binding = bind(descriptor.category, request.model, request.binding)
-        record = ModelRecord(
-            descriptor=descriptor,
-            lifecycle=Lifecycle.VALIDATED
-            if binding.executable or binding.stream
-            else (Lifecycle.REGISTERED),
-        )
+    def register(self, request: ModelRegistrationRequest) -> RegisteredModel:
+        candidate = request.candidate
+        profile = candidate.profile if candidate is not None else request.profile
+        model = candidate.model if candidate is not None else request.model
+        if not isinstance(profile, LLMProfile) or model is None:
+            raise failure(ErrorCode.INVALID_CONTRACT, "Expected an LLMProfile and a model object")
+        profile = _validated_copy(profile)
+        key = profile.key
+        entry = _Entry(ModelRecord(profile=profile, lifecycle=Lifecycle.REGISTERED), model)
         with self._lock:
-            if _storage_call(self._store.read, ModelGetRequest(key=descriptor.key)) is not None:
+            if key in self._entries:
                 raise failure(ErrorCode.DUPLICATE, "Model key is already registered")
-            entry = self._save(record, binding, None)
-        return ModelRegistrationResult(model=entry.model, execution_attached=entry.executable)
+            self._entries[key] = entry
+        return entry.registered_model()
 
-    def update(self, request: ModelUpdateRequest) -> ModelUpdateResult:
-        """Replace metadata at an existing key without changing its category."""
-        descriptor = _copy_descriptor(request.descriptor)
-        replace = request.model is not None or request.binding is not None
-        replacement = bind(descriptor.category, request.model, request.binding) if replace else None
-        with self._lock:
-            current = self._lookup(descriptor.key)
-            if current.model.descriptor.category != descriptor.category:
-                raise failure(
-                    ErrorCode.INVALID_CONTRACT, "Model category cannot change at an existing key"
-                )
-            binding = replacement if replace else (None if request.detach else current.binding)
-            state = current.model.lifecycle
-            if state != Lifecycle.DISABLED and (replace or request.detach):
-                state = (
-                    Lifecycle.VALIDATED
-                    if binding and (binding.executable or binding.stream)
-                    else Lifecycle.REGISTERED
-                )
-            record = ModelRecord(descriptor=descriptor, lifecycle=state)
-            entry = self._save(record, binding, current.stored.revision)
-        return ModelUpdateResult(
+    def get(self, key: ModelKey) -> ModelGetResult:
+        entry = self.lookup(key)
+        record = entry.public_record()
+        return ModelGetResult(
+            profile=record.profile,
+            lifecycle=record.lifecycle,
             model=entry.model,
-            execution_attached=entry.executable,
-            previous_lifecycle=current.model.lifecycle,
+            evidence=tuple(item.model_copy(deep=True) for item in entry.history),
         )
 
-    def unregister(self, request: ModelUnregistrationRequest) -> ModelUnregistrationResult:
-        """Remove metadata and release the live binding."""
+    def update(self, request: ModelUpdateRequest) -> RegisteredModel:
+        profile = _validated_copy(request.profile)
+        key = profile.key
         with self._lock:
-            current = self._lookup(request.key)
-            _storage_call(
-                self._store.write,
-                StorageWriteRequest(key=request.key, expected_revision=current.stored.revision),
+            current = self.lookup(key)
+            entry = _Entry(
+                ModelRecord(
+                    profile=profile, lifecycle=request.lifecycle or current.record.lifecycle
+                ),
+                request.model if request.model is not None else current.model,
+                current.history,
             )
-            self._bindings.pop(request.key, None)
-        return ModelUnregistrationResult(
-            model=ModelRecord(descriptor=current.model.descriptor, lifecycle=Lifecycle.UNREGISTERED)
+            self._entries[key] = entry
+        return entry.registered_model()
+
+    def unregister(self, key: ModelKey) -> ModelRecord:
+        with self._lock:
+            entry = self.lookup(key)
+            del self._entries[key]
+        return ModelRecord(
+            profile=entry.record.profile.model_copy(deep=True), lifecycle=Lifecycle.UNREGISTERED
         )
 
-    def transition(self, request: ModelLifecycleRequest) -> ModelLifecycleResult:
-        """Apply an allowed lifecycle transition."""
-        return self._transition(request)
-
-    def _transition(
-        self, request: ModelLifecycleRequest, expected: str | None = None
-    ) -> ModelLifecycleResult:
-        with self._lock:
-            current = self._lookup(request.key)
-            if expected is not None and expected != current.stored.revision:
-                raise failure(ErrorCode.CONFLICT, "Model changed while the health probe ran")
-            state = current.model.lifecycle
-            if request.state == state:
-                return ModelLifecycleResult(model=current.model, previous=state)
-            if request.state not in _TRANSITIONS[state]:
-                raise failure(ErrorCode.INVALID_TRANSITION, "Lifecycle transition is not allowed")
-            if request.state == Lifecycle.VALIDATED and not (
-                current.binding and (current.binding.executable or current.binding.stream)
+    def append(self, key: ModelKey, records: tuple[EvidenceRecord, ...]) -> EvidenceReceipt:
+        evidence = tuple(_validated_copy(item) for item in records)
+        for item in evidence:
+            if (
+                isinstance(item, BenchmarkEvidence)
+                and item.model_version is not None
+                and item.model_version != key.version
             ):
-                raise failure(ErrorCode.INVALID_TRANSITION, "Validated requires a live contract")
-            record = ModelRecord(descriptor=current.model.descriptor, lifecycle=request.state)
-            entry = self._save(record, current.binding, current.stored.revision)
-        return ModelLifecycleResult(model=entry.model, previous=state)
-
-
-def _copy_descriptor(descriptor: ModelDescriptor) -> ModelDescriptor:
-    # Revalidate nested metadata since caller-owned mappings remain mutable.
-    return ModelDescriptor.model_validate(descriptor.model_dump(warnings=False))
-
-
-def _storage_call[RequestT, ResultT](
-    operation: Callable[[RequestT], ResultT], request: RequestT
-) -> ResultT:
-    try:
-        return operation(request)
-    except AGModelSelectError as exc:
-        raise failure(exc.info.code, f"Metadata store failed: {exc.info.code.value}") from None
-    except Exception:
-        raise failure(ErrorCode.BACKEND_FAILURE, "Metadata store operation failed") from None
+                raise failure(
+                    ErrorCode.INVALID_CONTRACT, "Benchmark version does not match the model key"
+                )
+        with self._lock:
+            current = self.lookup(key)
+            history = current.history + evidence
+            self._entries[key] = replace(current, history=history)
+        return EvidenceReceipt(key=key, appended=len(evidence), total=len(history))

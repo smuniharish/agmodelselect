@@ -10,16 +10,9 @@ class ErrorCode(StrEnum):
 
     NOT_FOUND = "not_found"
     DUPLICATE = "duplicate"
-    CONFLICT = "conflict"
     INVALID_CONTRACT = "invalid_contract"
-    INVALID_TRANSITION = "invalid_transition"
-    UNAVAILABLE = "unavailable"
     LIMIT_EXCEEDED = "limit_exceeded"
-    TIMEOUT = "timeout"
-    BUSY = "busy"
-    BACKEND_FAILURE = "backend_failure"
     INVALID_OUTPUT = "invalid_output"
-    CANCELLED = "cancelled"
 
 
 class ErrorInfo(BaseModel):
@@ -37,10 +30,6 @@ class AGModelSelectError(Exception):
     def __init__(self, info: ErrorInfo) -> None:
         self.info = info
         super().__init__(info.message)
-
-
-class RetryableModelError(Exception):
-    """A trusted adapter may signal a transient failure safe to retry if authorized."""
 
 
 def failure(code: ErrorCode, message: str) -> AGModelSelectError:

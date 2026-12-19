@@ -1,84 +1,53 @@
-"""Pure metadata matching shared by listing, discovery, and evaluation."""
+"""Pure capability matching and registry filters shared by discovery and selection."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .contracts import ModelFilter, ModelRecord, RejectionCode, RejectionReason, _key_order
+from .contracts import CapabilityMatch, RejectionCode
+from .profile import CapabilitySupport, _key_order
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
-    from pydantic import JsonValue
-
+    from .contracts import LLMRequirements, ModelFilter
+    from .operations import ModelRecord
+    from .profile import LLMProfile
     from .registry import _Entry
 
 
-def capability_ids(model: ModelRecord) -> frozenset[str]:
-    """Return the capability identifiers declared by a model."""
-    return frozenset(cap.id for cap in model.descriptor.capabilities)
-
-
-def _json_equal(left: JsonValue, right: JsonValue) -> bool:
-    if isinstance(left, dict) and isinstance(right, dict):
-        return left.keys() == right.keys() and all(
-            _json_equal(value, right[key]) for key, value in left.items()
-        )
-    if isinstance(left, list) and isinstance(right, list):
-        return len(left) == len(right) and all(
-            _json_equal(a, b) for a, b in zip(left, right, strict=True)
-        )
-    return type(left) is type(right) and left == right
-
-
-def _filter_mismatches(
-    model: ModelRecord, filters: ModelFilter
-) -> Iterator[tuple[RejectionCode, str]]:
-    desc = model.descriptor
-    checks = (
-        ("category", not filters.categories or desc.category in filters.categories),
-        (
-            "provider",
-            not filters.providers or (desc.provider and desc.provider.name in filters.providers),
-        ),
-        (
-            "framework",
-            not filters.frameworks
-            or (desc.framework and desc.framework.name in filters.frameworks),
-        ),
-        ("lifecycle", not filters.lifecycles or model.lifecycle in filters.lifecycles),
-        ("tags", filters.tags <= desc.tags),
-        (
-            "metadata",
-            all(
-                key in desc.metadata and _json_equal(desc.metadata[key], value)
-                for key, value in filters.metadata.items()
-            ),
-        ),
-    )
-    yield from ((RejectionCode.FILTER, name) for name, ok in checks if not ok)
-    if filters.capabilities.required:
-        for cap in sorted(filters.capabilities.required - capability_ids(model)):
-            yield RejectionCode.CAPABILITY, cap
-    if not desc.modalities.covers(filters.modalities):
-        yield RejectionCode.MODALITY, "modalities"
-
-
-def filter_rejections(model: ModelRecord, filters: ModelFilter) -> tuple[RejectionReason, ...]:
-    """Return every filter mismatch for a model as rejection reasons."""
+def _capability_matches(
+    profile: LLMProfile, requirements: LLMRequirements
+) -> tuple[CapabilityMatch, ...]:
+    states = {item.id: item.support for item in profile.capabilities}
+    accepted = {CapabilitySupport.DECLARED}
+    if requirements.allow_inferred_capabilities:
+        accepted.add(CapabilitySupport.INFERRED)
     return tuple(
-        RejectionReason(code=code, field=field)
-        for code, field in _filter_mismatches(model, filters)
+        CapabilityMatch(id=item, support=support, matched=support in accepted)
+        for item in sorted(requirements.capabilities | requirements.preferred_capabilities)
+        for support in (states.get(item, CapabilitySupport.UNKNOWN),)
     )
 
 
-def matching(entries: Iterable[_Entry], filters: ModelFilter) -> list[_Entry]:
-    """Return entries that pass ``filters``, sorted by model key."""
+def _filter_checks(
+    record: ModelRecord, filters: ModelFilter
+) -> Iterator[tuple[str, bool, RejectionCode]]:
+    profile = record.profile
+    if filters.groups:
+        yield "groups", bool(filters.groups & profile.groups), RejectionCode.FILTER
+    if filters.tags:
+        yield "tags", filters.tags <= profile.tags, RejectionCode.FILTER
+    if filters.lifecycles:
+        yield "lifecycle_filter", record.lifecycle in filters.lifecycles, RejectionCode.FILTER
+
+
+def _matching(entries: Iterable[_Entry], filters: ModelFilter) -> list[_Entry]:
     return sorted(
         (
             entry
             for entry in entries
-            if next(_filter_mismatches(entry.model, filters), None) is None
+            if all(passes for _, passes, _ in _filter_checks(entry.record, filters))
         ),
-        key=lambda entry: _key_order(entry.model.descriptor.key),
+        key=lambda entry: _key_order(entry.record.profile.key),
     )

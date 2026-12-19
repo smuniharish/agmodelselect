@@ -1,36 +1,23 @@
-# Discovery
+# Discovery and capabilities
 
-```python
-result = runtime.discover(ModelDiscoveryRequest(filters=ModelFilter(...)))
-```
+`list(ModelListRequest(...))` inventories deployments; disabled entries can be listed.
+`discover(ModelDiscoveryRequest(...))` runs the same hard eligibility checks as selection and
+returns matches without ranking. Both paginate in exact-key order. `ModelFilter(groups=...)` matches
+any requested group; tags match all requested tags.
 
-`list(ModelListRequest(...))` and `discover(ModelDiscoveryRequest(...))` accept
-the same `ModelFilter`:
+Use `LLMRequirements(capabilities=..., preferred_capabilities=...)` to distinguish hard
+requirements from ranking preferences. Capabilities are lowercase identifiers (`team.coding` works
+as well as `coding`). Candidate profiles attach a support state and optional metadata to each.
 
-| Filter | Matches when |
+| Support | Eligibility and preference matching |
 | --- | --- |
-| `categories` | The model's category is any of these |
-| `providers`, `frameworks` | The provider or framework name is any of these |
-| `lifecycles` | The lifecycle state is any of these |
-| `tags` | The model has all of these tags |
-| `capabilities` | The model has every `required` capability |
-| `modalities` | The model accepts every requested input and produces every requested output modality |
-| `metadata` | Every listed top-level metadata key has exactly this JSON value |
+| `declared` | Matches |
+| `inferred` | Matches only if the request sets `allow_inferred_capabilities=True` |
+| `unsupported` | Does not match |
+| `unknown`, including undeclared | Does not match |
 
-Empty filters don't restrict matches. Requested tags, capabilities, and
-modalities are all-of; enumerated sets like provider names are any-of.
-
-Both calls page by ID, then version, and return the `total` count before
-pagination (`offset`, and `limit` between 1 and 10,000). Each
-`DiscoveryMatch` adds the matched capabilities and whether non-streaming
-execution is attached.
-
-## Discovery with constraints
-
-`ModelDiscoveryRequest` also accepts `constraints` (`HardConstraints`) and a
-`task` ID. Then discovery returns only models that meet the constraints,
-using the evidence stored in their descriptors. It never calls a configured
-metric evaluator, so discovery stays a cheap, side-effect-free query.
-
-Discovery is not selection: matching a filter does not make a model eligible.
-Use [evaluation](evaluation.md) or [selection](selection.md) for that.
+Common IDs include `reasoning`, `coding`, `tool_calling`, `parallel_tool_calling`,
+`structured_output`, `json_mode`, `vision`, `audio_input`, `audio_output`, `multimodal`,
+`long_context`, `prompt_caching`, `streaming`, and `multilingual`. The package does not infer a
+capability from a name, SDK, model method, or modality. `streaming` is a selection attribute, not a
+runtime operation. Use `Modalities` separately to require specific input or output modalities.

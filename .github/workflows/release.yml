@@ -61,26 +61,15 @@ jobs:
         run: |
           uv venv --no-project "$RUNNER_TEMP/wheel"
           uv pip install --python "$RUNNER_TEMP/wheel" dist/*.whl
-          "$RUNNER_TEMP/wheel/bin/python" -c "import importlib.util as u, agmodelselect; assert all(u.find_spec(m) is None for m in ('langchain_core', 'agno', 'openai')); assert agmodelselect.ModelRuntime()"
+          "$RUNNER_TEMP/wheel/bin/python" -c "import importlib.util as u, agmodelselect; assert all(u.find_spec(m) is None for m in ('langchain_core', 'agno', 'crewai', 'openai', 'anthropic')); assert agmodelselect.AGModelSelect()"
           "$RUNNER_TEMP/wheel/bin/python" examples/quickstart.py
-          "$RUNNER_TEMP/wheel/bin/python" agmodelselect-skills/skills/agmodelselect/scripts/verify_setup.py
+          "$RUNNER_TEMP/wheel/bin/python" examples/model_references.py
       - name: Verify the source distribution builds the same package
         run: |
           uv venv --no-project "$RUNNER_TEMP/sdist"
           uv pip install --python "$RUNNER_TEMP/sdist" dist/*.tar.gz
           "$RUNNER_TEMP/sdist/bin/python" -c "import importlib.metadata as m, agmodelselect; assert m.version('agmodelselect') == '$(uv version --short)'"
           "$RUNNER_TEMP/sdist/bin/python" examples/quickstart.py
-      - name: Verify each optional extra of the wheel
-        run: |
-          wheel="dist/agmodelselect-$(uv version --short)-py3-none-any.whl"
-          # The Agno example drives Agno's OpenAI model offline, so it also needs openai.
-          for extras in langchain agno,openai openai; do
-            uv venv --no-project "$RUNNER_TEMP/$extras"
-            uv pip install --python "$RUNNER_TEMP/$extras" "$wheel[$extras]"
-          done
-          "$RUNNER_TEMP/langchain/bin/python" examples/optional_models.py langchain
-          "$RUNNER_TEMP/agno,openai/bin/python" examples/optional_models.py agno
-          "$RUNNER_TEMP/openai/bin/python" -c "from openai import OpenAI; from agmodelselect.integrations import OpenAIResponsesRequest, openai_responses; openai_responses(OpenAIResponsesRequest(client=OpenAI(api_key='offline-only'), model='local'))"
       - name: Record the distribution checksums
         working-directory: dist
         run: sha256sum agmodelselect-* | tee SHA256SUMS

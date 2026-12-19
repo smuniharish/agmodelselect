@@ -24,12 +24,10 @@ npx skills add smuniharish/agmodelselect --skill agmodelselect-extend   # only t
 
 ## Manually
 
-Copy each complete skill directory, including `SKILL.md`, `references/`,
-`scripts/`, and `assets/`, into one of the locations for your agent. The
+Copy each complete skill directory, including `SKILL.md`, into one of the locations for your agent. The
 [`agmodelselect`](https://github.com/smuniharish/agmodelselect/tree/main/agmodelselect-skills/skills/agmodelselect)
 and [`agmodelselect-extend`](https://github.com/smuniharish/agmodelselect/tree/main/agmodelselect-skills/skills/agmodelselect-extend)
-directories are in the repository. Their `evals/` folders only test the
-skills, so you can leave them out.
+directories are in the repository.
 
 === "Claude Code"
 
@@ -91,24 +89,7 @@ skills, so you can leave them out.
 1. Each installed directory is named after its skill (`agmodelselect` or
    `agmodelselect-extend`) and contains `SKILL.md`.
 2. Your agent lists the skills, if it has a skill list.
-3. From your project's Python environment, the setup check passes:
-
-    ```bash
-    python <skills directory>/agmodelselect/scripts/verify_setup.py
-    ```
-
-    The last line is `All checks passed.` Add `--json` to print one JSON
-    object.
-
-4. If you installed `agmodelselect-extend`, its store template passes the
-   store contract:
-
-    ```bash
-    cd <skills directory>/agmodelselect-extend
-    python scripts/check_store.py store_template:create_store --path assets
-    ```
-
-    The last line is `All 9 store promises held.`
+3. Run the [offline quickstart](../getting-started/quickstart.md) in your project's environment.
 
 ## Update
 

@@ -1,152 +1,119 @@
+from decimal import Decimal
+
 import pytest
 from pydantic import ValidationError
 
 from agmodelselect import (
     Capability,
-    CapabilityRequirements,
-    Category,
-    EmbeddingOutput,
-    EvaluationMetric,
-    EvidenceSource,
-    ExecutionBinding,
-    ExecutionOptions,
-    ExecutionPlan,
-    ExecutionTarget,
-    LanguageInput,
-    Metric,
-    ModelDescriptor,
+    CustomPolicy,
+    LLMProfile,
+    LLMRequirements,
+    ModelEvaluationRequest,
     ModelEvaluationResult,
-    ModelExecutionRequest,
-    ModelExecutionResult,
-    ModelKey,
     ModelRegistrationRequest,
+    ModelSelectionRequest,
     ModelUpdateRequest,
-    RerankingInput,
-    SelectionPolicy,
+    PricingProfile,
+    SelectableLLM,
+    SelectionConstraints,
     SoftPreferences,
-    Strategy,
-    Usage,
+    TokenEstimate,
 )
 
-DESCRIPTOR = {"key": {"id": "m"}, "name": "m", "category": "language"}
-QUALITY = {"metric": "quality", "value": 0.5, "source": "declared"}
-NO_ATTEMPTS = {"attempts": [], "used_fallback": False}
 
-
-def test_roundtrip_and_private_model_fields(descriptor, echo):
-    request = ModelRegistrationRequest(
-        descriptor=descriptor, model=echo, binding=ExecutionBinding(health_check=lambda _: None)
+def test_llm_profile_and_evidence_round_trip(profile):
+    assert LLMProfile.model_validate_json(profile.model_dump_json()) == profile
+    assert Capability(id="  Company.Coding  ").id == "company.coding"
+    assert (
+        PricingProfile(
+            currency="usd",
+            source="rate-card",
+            effective_date="2026-01-01",
+            input_token_price=Decimal("0"),
+        ).currency
+        == "USD"
     )
-    assert request.model_dump() == {"descriptor": descriptor.model_dump()}
-    assert type(request).model_validate_json(request.model_dump_json()).model is None
-    execution = ModelExecutionRequest(key=descriptor.key, input=LanguageInput(prompt="not-in-repr"))
-    assert type(execution).model_validate_json(execution.model_dump_json()) == execution
-    assert "not-in-repr" not in repr(execution)
-    with pytest.raises(ValidationError):
-        descriptor.name = "another name"
 
 
-def test_capability_normalization_and_compatibility(descriptor):
-    cap = Capability(id="  Vendor.Custom-Model  ", categories={Category.LANGUAGE})
-    assert cap.id == "vendor.custom-model"
-    assert CapabilityRequirements(required={"VENDOR.custom-model"}).required == {cap.id}
-    with pytest.raises(ValidationError, match="disjoint"):
-        CapabilityRequirements(required={"Vendor.Custom-Model"}, optional={cap.id})
-    for capabilities in ([cap, cap], [Capability(id="embed", categories={Category.EMBEDDING})]):
-        with pytest.raises(ValidationError):
-            ModelDescriptor.model_validate(
-                {**descriptor.model_dump(), "capabilities": capabilities}
-            )
-    with pytest.raises(ValidationError):
-        Capability(id="unknown capability with spaces")
+def test_abc_requires_both_properties():
+    class Incomplete(SelectableLLM):
+        @property
+        def profile(self):
+            return LLMProfile(model_id="incomplete", name="Incomplete")
 
-
-def test_common_credential_fields_are_not_serializable_descriptor_metadata(descriptor):
-    with pytest.raises(ValidationError, match="credential fields") as error:
-        ModelDescriptor.model_validate(
-            {
-                **descriptor.model_dump(),
-                "metadata": {"outer": [{"X": {"api-key": "not-a-real-key"}}]},
-            }
-        )
-    assert "not-a-real-key" not in str(error.value)
-    with pytest.raises(ValidationError, match="credential fields"):
-        Capability(id="custom.cap", metadata={"Private_Key": "not-a-key"})
+    with pytest.raises(TypeError, match="abstract"):
+        Incomplete()  # pyrefly: ignore[bad-instantiation]
 
 
 @pytest.mark.parametrize(
-    ("factory", "data"),
+    ("factory", "values"),
     [
-        (LanguageInput, {"prompt": ""}),
-        (EmbeddingOutput, {"vectors": ((float("nan"),),)}),
-        (EmbeddingOutput, {"vectors": ((float("inf"),),)}),
-        (RerankingInput, {"query": "q", "documents": ("doc",), "top_k": 2}),
-        (RerankingInput, {"query": "q", "documents": ()}),
-        (ExecutionBinding, {}),
-        (ExecutionOptions, {"max_attempts": 2}),
-        (ExecutionOptions, {"allow_fallback": True}),
-        (ExecutionOptions, {"timeout": 0}),
-        (SelectionPolicy, {"strategy": Strategy.WEIGHTED, "weights": SoftPreferences()}),
-        (SelectionPolicy, {"weights": SoftPreferences(cost=1)}),
+        (LLMProfile, {"model_id": "", "name": "LLM"}),
+        (LLMProfile, {"model_id": "llm", "name": " ", "context_window": 1}),
         (
-            EvaluationMetric,
-            {"metric": Metric.QUALITY, "value": 2, "source": EvidenceSource.MEASURED},
-        ),
-        (Usage, {"input_units": 1}),
-        (ModelKey, {"id": "with spaces"}),
-        (
-            ModelDescriptor,
-            {**DESCRIPTOR, "capabilities": [{"id": "text.embed", "categories": ["embedding"]}]},
+            LLMProfile,
+            {"model_id": "llm", "name": "LLM", "context_window": 5, "max_output_tokens": 6},
         ),
         (
-            ModelDescriptor,
+            LLMProfile,
+            {"model_id": "llm", "name": "LLM", "capabilities": [{"id": "X"}, {"id": "x"}]},
+        ),
+        (
+            LLMProfile,
+            {"model_id": "llm", "name": "LLM", "metadata": {"items": [{"api_key": "redacted"}]}},
+        ),
+        (LLMProfile, {"model_id": "llm", "name": "LLM", "provider": "not a core field"}),
+        (Capability, {"id": "not a capability"}),
+        (PricingProfile, {"currency": "US", "source": "rates", "effective_date": "2026-01-01"}),
+        (
+            PricingProfile,
             {
-                **DESCRIPTOR,
-                "capabilities": [{"id": "vectors", "modalities": {"inputs": ["vector"]}}],
+                "currency": "USD",
+                "source": "rates",
+                "effective_date": "2026-01-01",
+                "output_token_price": -1,
             },
         ),
-        (ModelDescriptor, {**DESCRIPTOR, "metrics": [QUALITY, QUALITY]}),
-        (ModelUpdateRequest, {"descriptor": DESCRIPTOR, "detach": True, "model": object()}),
-        (ModelExecutionResult, {"key": {"id": "m"}, "metadata": NO_ATTEMPTS}),
+        (TokenEstimate, {"input_tokens": 2, "output_tokens": 1, "cached_input_tokens": 3}),
+        (TokenEstimate, {"input_tokens": True, "output_tokens": 1}),
+        (LLMRequirements, {"capabilities": ["Coding"], "preferred_capabilities": ["coding"]}),
+        (ModelRegistrationRequest, {}),
         (
-            ModelExecutionResult,
-            {
-                "key": {"id": "m"},
-                "metadata": NO_ATTEMPTS,
-                "output": {"category": "language", "text": "done"},
-                "error": {"code": "timeout", "message": "late"},
-            },
+            ModelUpdateRequest,
+            {"profile": {"model_id": "m", "name": "M"}, "lifecycle": "unregistered"},
         ),
-        (
-            ModelEvaluationResult,
-            {
-                "model": {"descriptor": DESCRIPTOR, "lifecycle": "registered"},
-                "evidence": {
-                    "metrics": [],
-                    "unknown_metrics": [],
-                    "matched_optional_capabilities": [],
-                    "execution_attached": False,
-                },
-                "rejections": [],
-                "eligible": False,
-            },
-        ),
+        (ModelSelectionRequest, {"weights": SoftPreferences(cost=1)}),
+        (ModelSelectionRequest, {"strategy": "weighted"}),
+        (ModelSelectionRequest, {"strategy": "weighted", "weights": SoftPreferences()}),
+        (ModelSelectionRequest, {"strategy": "capability_first"}),
+        (ModelSelectionRequest, {"requirements": LLMRequirements(benchmark="code")}),
+        (ModelSelectionRequest, {"constraints": SelectionConstraints(min_quality=0.1)}),
     ],
 )
-def test_invalid_contracts(factory, data):
-    with pytest.raises(ValidationError):
-        factory.model_validate(data)
+def test_invalid_public_contracts(factory, values):
+    with pytest.raises(ValidationError) as error:
+        factory.model_validate(values)
+    assert "redacted" not in str(error.value)
 
 
-def test_execution_target_must_be_explicit_and_unique(descriptor):
-    target = ExecutionTarget(key=descriptor.key, revision="revision")
-    with pytest.raises(ValidationError):
-        ExecutionPlan(primary=target, alternatives=(target,))
-    with pytest.raises(ValidationError, match="exactly one"):
-        ModelExecutionRequest(input=LanguageInput(prompt="hello"))
-    with pytest.raises(ValidationError, match="fallback execution"):
-        ModelExecutionRequest(
-            key=descriptor.key,
-            input=LanguageInput(prompt="hello"),
-            options=ExecutionOptions(idempotent=True, allow_fallback=True),
-        )
+def test_runtime_only_fields_are_not_serialized(runtime, profile):
+    model = object()
+    request = ModelRegistrationRequest(profile=profile, model=model)
+    assert "model" not in request.model_dump()
+    registered = runtime.register(request)
+    assert registered.model is model
+    assert "model" not in registered.model_dump()
+    decision = runtime.select(
+        ModelSelectionRequest(custom_policy=CustomPolicy(id="ok", check=lambda _: True))
+    )
+    assert decision.selected is not None
+    payload = decision.model_dump()
+    assert "model" not in payload["selected"]
+    assert payload["custom_policy"] == "ok"
+
+
+def test_evaluation_result_rejects_inconsistent_eligibility(runtime, profile):
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    result = runtime.evaluate(ModelEvaluationRequest(key=profile.key))
+    with pytest.raises(ValidationError, match="must agree"):
+        ModelEvaluationResult.model_validate(result.model_dump() | {"eligible": False})

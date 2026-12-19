@@ -4,18 +4,15 @@ Thank you for improving AGModelSelect. Contributions should keep its focus: a
 model registry and selection layer for LLM applications, not an agent
 framework, a provider SDK, or a model gateway.
 
-Keep model execution framework-neutral. AGXAI, feedback-manager, Resourcera,
-and Sufficiency Engine are required ecosystem dependencies; framework and
-provider SDKs remain optional extras, with their bridges in
-`agmodelselect.integrations`. Model objects are plain Python objects that
-implement a category contract or are wrapped in an `ExecutionBinding`.
+Keep selection framework-neutral. Pydantic is the only direct runtime dependency. Model objects
+are opaque, and only the application invokes them. Extend selection using profiles, explicit
+policies, and external evidence.
 
 ## Before opening a change
 
 1. Read the
    [architecture overview](https://agmodelselect.readthedocs.io/en/latest/architecture/).
-2. Open an issue first for changes to the public contracts, selection or
-   fallback behavior, the storage contract, or an integration.
+2. Open an issue first for changes to public contracts, eligibility, or ranking behavior.
 3. Keep each change focused, with tests and documentation for anything a user
    can observe.
 
@@ -24,17 +21,15 @@ implement a category contract or are wrapped in an `ExecutionBinding`.
 Python 3.12–3.14 and [uv](https://docs.astral.sh/uv/) are required.
 
 ```bash
-uv sync --locked --all-extras
+uv sync --locked
 uv run ruff check .
 uv run ruff format --check .
 uv run pyrefly check
 uv run pytest --cov
 ```
 
-The default test run needs no services, network, or API keys:
-integration tests use local fixtures or a mock HTTP transport, and skip when
-their extra is absent. `pyproject.toml` enforces 100% line and branch coverage
-with every extra installed; close gaps with behavior tests, not pragmas.
+The tests need no services, framework SDKs, network, or API keys.
+`pyproject.toml` enforces 100% line and branch coverage; close gaps with behavior tests, not pragmas.
 See [Testing](https://agmodelselect.readthedocs.io/en/latest/development/testing/).
 
 After changing a dependency range, regenerate the lock file with
@@ -53,12 +48,12 @@ vulnerabilities privately as described in
 ### Building documentation
 
 ```bash
-uv sync --locked --group docs --extra langchain --extra agno --extra openai
+uv sync --locked --group docs
 uv run zensical build --strict
 uv run python scripts/check_site_links.py
 ```
 
-The second command checks every local link, anchor, image, script, and
+The link checker checks every local link, anchor, image, script, and
 stylesheet of the built site, plus the relative links of the repository's own
 Markdown files.
 
@@ -83,14 +78,12 @@ updated `docs/assets/diagrams/manifest.json`.
 The skills under
 [`agmodelselect-skills/`](https://github.com/smuniharish/agmodelselect/tree/main/agmodelselect-skills)
 document the public API for coding agents. When a public contract changes,
-update `references/API.md` and the affected guidance; `tests/skill` fails
-until the reference matches the code. Keep each skill's `metadata.version`
+update the affected guidance. Keep each skill's `metadata.version`
 equal to the package version.
 
 ## Pull requests
 
-- Describe the user-visible impact, including any effect on selection,
-  execution, fallback, or what is stored or emitted in events.
+- Describe the user-visible impact on eligibility, ranking, or decision evidence.
 - Add or update tests for every behavior change.
 - Update the affected documentation pages and the
   [changelog](https://github.com/smuniharish/agmodelselect/blob/main/CHANGELOG.md).
@@ -107,8 +100,7 @@ release.
 1. Merge a pull request that sets the version and updates the changelog.
 2. Push the tag `vX.Y.Z`. The release preflight runs the full CI, checks that
    the tag matches the package version, builds the distributions, runs
-   `twine check`, and smoke-tests the wheel, the source distribution, and the
-   extras.
+   `twine check`, and smoke-tests the wheel and source distribution.
 3. Download the `distributions` artifact and verify `SHA256SUMS`.
 4. A maintainer publishes to PyPI and creates the GitHub release.
 

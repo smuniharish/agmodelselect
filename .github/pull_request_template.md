@@ -14,7 +14,7 @@ it helps reviewers understand and validate your change quickly.
 ## Type of change
 
 - [ ] Bug fix
-- [ ] New feature (contract, strategy, category, integration)
+- [ ] New feature (contract, strategy, evidence, integration)
 - [ ] Documentation
 - [ ] Refactor / internal cleanup (no behavior change)
 - [ ] Other (describe above)
@@ -31,10 +31,9 @@ it helps reviewers understand and validate your change quickly.
 - [ ] Relevant docs under `docs/` and the Agent Skills references were updated (if this changes public API or behavior).
 - [ ] `CHANGELOG.md` has an entry (if this is a user-visible change).
 
-## Selection and execution impact
+## Selection and evidence impact
 
 <!--
-Does this change which models are eligible, how they are ranked, when a model
-is executed or retried, how fallback works, or what is stored or emitted in
-events? Describe the effect, or write "None".
+Does this change which deployments are eligible, how they are ranked, or what decision
+evidence is retained or returned? Describe the effect, or write "None".
 -->

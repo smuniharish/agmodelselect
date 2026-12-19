@@ -1,81 +1,47 @@
-# Registration
+# Registration, profiles, and deployments
+
+Use `ModelRegistrationRequest(profile=profile, model=existing_model)` to register by composition.
+There is no required model method or framework type. The object is never serialized or copied.
+
+Use inheritance if your own wrapper already owns the profile and model:
 
 ```python
-runtime.register(ModelRegistrationRequest(descriptor=descriptor, model=model))
+from agmodelselect import AGModelSelect, LLMProfile, ModelRegistrationRequest, SelectableLLM
+
+
+class ProfiledModel(SelectableLLM):
+    def __init__(self, profile: LLMProfile, model: object) -> None:
+        self._profile = profile
+        self._model = model
+
+    @property
+    def profile(self) -> LLMProfile:
+        return self._profile
+
+    @property
+    def model(self) -> object:
+        return self._model
+
+
+runtime = AGModelSelect()
+client = object()
+profile = LLMProfile(model_id="assistant", name="Assistant", version="v1", deployment="eu")
+runtime.register(ModelRegistrationRequest(candidate=ProfiledModel(profile, client)))
 ```
 
-## Keys and versions
+`model_id`, `version`, and `deployment` form the exact key (`profile.key`). Register each deployment
+independently, even if it shares weights or a name with another. `groups` are logical pools such as
+`production` or `low-cost`; `tags` are independent labels. Update either through a profile update.
+The profile also carries modalities, token limits, pricing, performance, availability, and deployment
+governance. Provider and framework names can be recorded in `metadata` and are never built-in
+selection criteria.
 
-A `ModelKey` is an exact `(id, version)` pair. Omitting the version targets an
-unversioned record only; there is no implicit latest-version lookup.
-Registration rejects a duplicate pair with the `duplicate` error code.
+Registration rejects duplicates. `update` replaces the profile at the same exact key and keeps
+model identity and evidence unless a replacement object is supplied. When replacing an unrelated
+deployment, use a new key so historical evidence is not applied to it. Disable with
+`ModelUpdateRequest(profile=profile, lifecycle="disabled")`; enabling is an explicit update back to
+`registered`. Registration does not confirm availability.
 
-## Descriptors
-
-A `ModelDescriptor` is serializable metadata: key, name, category, and
-optionally provider, framework, capabilities, modalities, metadata, resource
-requirements, tags, description, and metrics. It never holds a Python model
-object, and its metadata rejects common credential field names.
-
-Providers and frameworks are descriptive metadata, not SDK choices.
-
-## Three ways to register
-
-| Register with | Result |
-| --- | --- |
-| A descriptor only | A catalog entry. It can be discovered, evaluated, and selected, but not executed. |
-| A descriptor and a native `model` | The object's `generate`, `embed`, or `rerank` method is attached for its category. |
-| A descriptor and an `ExecutionBinding` | Arbitrary trusted callables: `executor`, `async_executor`, `streamer`, and `health_check`. |
-
-Explicit binding callables take precedence over native methods. Registration
-checks that each callable exists and, when inspectable, that it accepts one
-positional argument. It does not infer return types, contact providers, or run
-inference; outputs are checked at execution.
-
-A coroutine function passed as `executor` is used as the async executor. A
-`streamer` must be an async generator function.
-
-## Capabilities
-
-Capabilities have normalized, case-insensitive identifiers, optional category
-association and modality requirements, descriptions, and JSON metadata.
-`StandardCapability` supplies the common identifiers:
-
-| Member | Identifier |
-| --- | --- |
-| `GENERATE_TEXT` | `text.generate` |
-| `REASON` | `text.reason` |
-| `EMBED_TEXT` | `text.embed` |
-| `RERANK_TEXT` | `text.rerank` |
-
-Other well-formed identifiers work without registering a plugin. Namespace
-custom identifiers, for example `acme.tool-calling`, to avoid collisions. A
-capability's declared categories and modalities must be consistent with its
-model descriptor.
-
-## Evidence
-
-Attach metrics with `EvaluationMetric(metric=..., value=..., source=...)`.
-
-| Metric | Unit and interpretation |
-| --- | --- |
-| Quality | Comparable normalized value in `[0, 1]`; higher is better |
-| Cost | USD for one comparable task invocation; lower is better |
-| Latency | Milliseconds for one comparable task invocation; lower is better |
-| Memory | Megabytes (decimal MB) for one comparable task invocation; lower is better |
-
-Every metric is `declared`, `estimated`, or `measured`, and can be scoped to a
-task ID. Record metrics only from a real source. A metric you don't have is
-left out; it is unknown, which is different from zero.
-
-## Updating and unregistering
-
-`update(ModelUpdateRequest(descriptor=...))` replaces the descriptor at the same
-key and category. Omit `model` and `binding` to keep the existing attachment,
-pass either to replace it, or set `detach=True` to release it. Replacing or
-detaching execution resets a non-disabled lifecycle state, so the application
-can check health again.
-
-`unregister(ModelUnregistrationRequest(key=...))` removes the model and returns
-its final `unregistered` record. In-flight operations keep the binding they
-already acquired; the application owns the model's cleanup.
+`get` returns the reference and evidence history. `list` returns detached, serializable profiles
+with their lifecycle states. `unregister` drops the registry reference and its evidence. In-memory
+data does not survive process restart; register again and resubmit saved profiles and evidence.

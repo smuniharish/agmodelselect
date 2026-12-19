@@ -1,15 +1,9 @@
 # Examples
 
-Run the language, embedding, and reranking examples with just the core package:
+| Example | Demonstrates |
+| --- | --- |
+| [quickstart.py](quickstart.py) | Register and select an existing model under capability and context constraints |
+| [model_references.py](model_references.py) | Composition and ABC registration with mock LangChain, Agno, CrewAI, and custom objects |
 
-```shell
-uv run python examples/local_models.py
-uv run python examples/persistent_registry.py
-```
-
-Run the offline framework examples from the repository. No provider API key is required:
-
-```shell
-uv run --extra langchain python examples/optional_models.py langchain
-uv run --extra agno --extra openai python examples/optional_models.py agno
-```
+Run from the repository using `uv run python examples/quickstart.py` or
+`uv run python examples/model_references.py`. Neither example needs a provider SDK or credentials.

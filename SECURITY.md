@@ -5,15 +5,15 @@ Report vulnerabilities privately through the repository's
 Avoid posting credentials, private prompts, model output, or executable proof-of-concept code in a
 public issue.
 
-AGModelSelect is **not a sandbox**. Registered Python objects, callbacks, stores, and event sinks
-run with the host process's permissions. Register trusted code only. User control over a descriptor
-does not authorize importing or executing code; descriptors contain only metadata, never Python
-objects or executable names resolved by the runtime. Direct execution by key and execution plans
-are application decisions, not access-control primitives.
+AGModelSelect is **not a sandbox or authorization service**. It does not import provider code,
+inspect model methods, contact providers, or invoke model references. It reads `SelectableLLM`
+properties and calls explicit custom policies supplied by the host; use trusted implementations.
+Enforce access control in the application and independently verify governance evidence where required.
 
-Keep credentials in SDK clients or a secret manager. Descriptor metadata rejects common credential
+Keep credentials in SDK clients or a secret manager. Profile and evidence metadata reject common credential
 field names, but cannot detect arbitrary secrets in strings; don't place secrets in identifiers,
-descriptions, metadata, or recorded metric references. The core does not log models, execution
-payloads/results, or third-party exception messages by default. Frameworks and user callbacks may
-have their own logging or telemetry and must be reviewed separately. Error serialization and debug
-logging in the caller are the application's responsibility.
+descriptions, metadata, or recorded metric references. The core does not log models or third-party
+exception messages. Decision output excludes live references and custom
+metadata, but contains user-supplied IDs, observed metrics, and named provenance. Redact those when
+needed. Treat registry exports as sensitive by default, and avoid logging validation inputs or
+trusted callback exceptions in the host.
