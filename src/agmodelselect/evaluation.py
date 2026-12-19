@@ -85,9 +85,10 @@ def _current[T: _Observation](
     now: datetime,
     skew: timedelta,
 ) -> tuple[T | None, EvidenceFreshness]:
-    # Only fresh observations compete; the newest unusable one explains a missing value.
+    # Only fresh observations compete. Without one, the newest unusable observation (the later
+    # one on equal timestamps) explains the missing value with its own state.
     best: T | None = None
-    unusable: dict[FreshnessStatus, T] = {}
+    unusable: tuple[T, FreshnessStatus] | None = None
     for item in items:
         if item.observed_at > now + skew:
             status = FreshnessStatus.FUTURE
@@ -97,16 +98,11 @@ def _current[T: _Observation](
             if best is None or rank(item) >= rank(best):
                 best = item
             continue
-        prior = unusable.get(status)
-        if prior is None or item.observed_at >= prior.observed_at:
-            unusable[status] = item
+        if unusable is None or item.observed_at >= unusable[0].observed_at:
+            unusable = item, status
     shown, status = best, FreshnessStatus.FRESH
     if best is None:
-        unusable_states = (FreshnessStatus.STALE, FreshnessStatus.FUTURE)
-        status = next(
-            (state for state in unusable_states if state in unusable), FreshnessStatus.MISSING
-        )
-        shown = unusable.get(status)
+        shown, status = unusable or (None, FreshnessStatus.MISSING)
     return best, EvidenceFreshness(
         field=name,
         status=status,
@@ -203,12 +199,16 @@ def _availability(
         now,
         policy.max_future_skew,
     )
+    # Precedence: a declared UNAVAILABLE always excludes the deployment; otherwise the newest
+    # fresh observation wins; stale or future-only evidence is unknown, never a current status;
+    # without evidence the declaration applies, but cannot prove availability under an age limit.
+    declared = entry.record.profile.availability
+    if declared == AvailabilityStatus.UNAVAILABLE:
+        return declared, None, freshness
     if latest is not None:
         return latest.status, latest, freshness
-    if freshness.status == FreshnessStatus.STALE:
+    if freshness.status != FreshnessStatus.MISSING:
         return AvailabilityStatus.UNKNOWN, None, freshness
-    declared = entry.record.profile.availability
-    # An undated profile declaration cannot prove current availability under an age limit.
     if policy.max_availability_age is not None and declared in {
         AvailabilityStatus.AVAILABLE,
         AvailabilityStatus.DEGRADED,
@@ -317,8 +317,10 @@ def _evaluate(entry: _Entry, options: EvaluationOptions, now: datetime) -> Model
     checks.check(
         "lifecycle", entry.record.lifecycle == Lifecycle.REGISTERED, RejectionCode.UNAVAILABLE
     )
+    # A declared exclusion is reported against the profile so it is not mistaken for evidence.
+    declared_off = profile.availability == AvailabilityStatus.UNAVAILABLE
     checks.check(
-        "availability",
+        "profile.availability" if declared_off else "availability",
         availability == AvailabilityStatus.AVAILABLE
         if limits.require_available
         else availability in {AvailabilityStatus.AVAILABLE, AvailabilityStatus.DEGRADED},

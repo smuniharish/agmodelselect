@@ -73,19 +73,38 @@ unregistration, and evidence batch is applied atomically.
 
 ### Evidence provenance, freshness, and integrity
 
-Each observation carries an aware UTC `observed_at` timestamp, a `source` (`measured`,
-`estimated`, or `declared`), a `reference`, and an optional task scope. Naive timestamps are
-rejected.
+Every evidence record carries an aware `observed_at` timestamp, normalized to UTC, and a
+`reference` naming where it came from. Naive timestamps are rejected. Only performance and
+benchmark evidence carry a `source` (how the value was obtained) and a task scope:
 
-- `SelectionConstraints.metric_sources` limits which sources can satisfy a metric.
-- `FreshnessPolicy` sets maximum ages for availability, performance, and benchmark evidence.
-- Evidence dated after `evaluated_at` plus `max_future_skew` is never used.
+| Evidence type | `source` | Task scope | Used by evaluation |
+| --- | --- | --- | --- |
+| `PerformanceEvidence` | `measured`, `estimated`, `declared`, or `unknown` (no value) | Optional `task` | Per-metric performance and concurrency capacity |
+| `BenchmarkEvidence` | `measured`, `estimated`, or `declared` | Required `task` | Quality, for the requested benchmark and task |
+| `AvailabilityEvidence` | None | None | Availability status |
+| `TelemetryEvidence` | None | None | Retained only; never aggregated |
+| `FeedbackEvidence` | None | None | Retained only; never aggregated |
+
+- `SelectionConstraints.metric_sources` limits which sources can satisfy a performance or
+  benchmark value. A performance record with an `unknown` source carries no value, so it only
+  marks the metric as unknown. Availability, telemetry, and feedback evidence have no source, so
+  this setting does not filter them.
+- Performance evidence scoped to another task is ignored, and benchmark evidence must match the
+  requested task. Other evidence types apply to every task.
+- `FreshnessPolicy` sets maximum ages for availability, performance, and benchmark evidence,
+  measured from `evaluated_at` (or the current UTC time, read once per operation). Evidence dated
+  after `evaluated_at` plus `max_future_skew` is never used. Telemetry and feedback are not used
+  for decisions, so no freshness rule applies to them.
 - Stale and future-dated evidence is reported in `DecisionEvidence.freshness`. It is treated as
   missing, never as zero or as a pass, so it cannot satisfy `require_available`, a latency
   limit, a quality threshold, or `required_concurrency`.
+- A profile that declares `unavailable` always excludes the deployment, whatever evidence has been
+  recorded. The rejection names `profile.availability`, so recorded evidence cannot re-enable a
+  deployment an operator has switched off.
 
-The library cannot authenticate the caller; it runs in-process and sees no identity. Two
-controls limit who can influence selection:
+The `reference` and `source` fields are labels supplied by the caller; the library does not
+verify them. It cannot authenticate the caller either: it runs in-process and sees no identity.
+Two controls limit who can influence selection:
 
 - Set `RegistrySettings(evidence_admission=EvidenceAdmissionPolicy(...))` to vet every batch
   before storage. Example checks: an allowed `reference`, an allowed source for a deployment,
