@@ -2,7 +2,7 @@
 name: agmodelselect-extend
 description: Extend AGModelSelect with a SelectableLLM profile integration, a custom governance policy, or an external evidence source without introducing model invocation or framework dependencies.
 metadata:
-  version: "0.2.0.dev0"
+  version: "0.2.0"
 ---
 
 # Extend AGModelSelect

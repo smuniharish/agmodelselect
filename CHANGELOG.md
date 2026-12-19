@@ -3,8 +3,21 @@
 All notable changes are listed here. The project follows
 [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 0.2.0
 
+- Breaking: a profile that declares `unavailable` is now always excluded. Previously, fresh
+  `available` evidence overrode it, and stale evidence turned it into `unknown`, which passed the
+  default soft availability check. The rejection field is now `profile.availability`, which
+  separates it from observed unavailability (`availability`). Migration: if you declared
+  `unavailable` only as a starting state until evidence arrives, declare `unknown` (the default)
+  instead. To re-enable a switched-off deployment, call `update` with a new profile. Stale or
+  future-only availability evidence is reported as `unknown` for any other declaration, including
+  when no age limit is set.
+- Fixed freshness classification when both stale and future-dated observations exist:
+  `DecisionEvidence.freshness` and the rejection code now follow the newest unusable observation,
+  instead of always reporting `stale`.
+- Corrected the security documentation on evidence provenance: only performance and benchmark
+  evidence carry a `source` and a task scope.
 - Added `LLMRequirements.required_concurrency`. A deployment qualifies only when its known
   capacity (`DeploymentLimits.max_concurrency`, otherwise fresh `concurrency_limit` evidence) meets
   the request. Unknown capacity is rejected. `DecisionEvidence.concurrency` reports the check.

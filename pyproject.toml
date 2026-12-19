@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "agmodelselect"
-version = "0.2.0.dev0"
+version = "0.2.0"
 description = "Framework-independent registry and selection intelligence for LLM deployments."
 readme = "README.md"
 requires-python = ">=3.12,<3.15"
@@ -20,7 +20,7 @@ keywords = [
   "governance",
 ]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
