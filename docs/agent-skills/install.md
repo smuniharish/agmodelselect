@@ -108,7 +108,7 @@ skills, so you can leave them out.
     python scripts/check_store.py store_template:create_store --path assets
     ```
 
-    The last line is `All 10 store promises held.`
+    The last line is `All 9 store promises held.`
 
 ## Update
 

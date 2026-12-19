@@ -34,9 +34,11 @@ To register models, choose a model, or execute one, it hands over to the
 
 === "A metadata store"
 
-    1. Copy `assets/store_template.py`, a SQLite store with revision
-       compare-and-swap.
-    2. Replace each SQLite call with your database's equivalent.
+    1. Check `agmodelselect.stores` first: SQLite, PostgreSQL, and Redis
+       stores are built in and already pass the contract.
+    2. For another database, subclass `MetadataStore`, starting from the
+       closest built-in module, and return it from the factory in
+       `assets/store_template.py`.
     3. Run `scripts/check_store.py` against a fresh, disposable database.
        Fix the first broken promise and rerun until every promise holds.
     4. Pass the store with `RuntimeConfig(store=...)` and reattach models
@@ -56,15 +58,15 @@ agmodelselect-extend/
 ├── SKILL.md                          # workflows, checklist, gotchas
 ├── references/
 │   ├── adapter.md                    # binding shapes, errors, streaming, usage
-│   ├── store.md                      # the ten store promises and reattachment
+│   ├── store.md                      # the nine store promises and reattachment
 │   └── evaluator.md                  # metric evaluators and event sinks
 ├── scripts/
 │   └── check_store.py                # runs the store promises without pytest
 ├── assets/
 │   ├── adapter_template.py           # a gateway adapter to copy
 │   ├── test_adapter.py               # the tests it must pass
-│   ├── store_template.py             # a SQLite MetadataStore
-│   ├── store_contract.py             # the ten promises, as code
+│   ├── store_template.py             # the store factory the contract checks
+│   ├── store_contract.py             # the nine promises, as code
 │   └── test_store_contract.py        # the promises as pytest cases
 └── evals/                            # test prompts, assertions, trigger queries
 ```
@@ -87,12 +89,11 @@ PASS  create_then_read_round_trips
 PASS  create_over_existing_conflicts
 PASS  stale_revision_conflicts_and_changes_nothing
 PASS  matching_revision_replaces_and_deletes
-PASS  mismatched_replacement_key_is_rejected
 PASS  versions_are_distinct_keys
 PASS  reads_are_detached_copies
 PASS  concurrent_creates_have_one_winner
 PASS  restart_keeps_metadata_but_not_runtime_objects
-All 10 store promises held.
+All 9 store promises held.
 ```
 
 | Option | Effect |

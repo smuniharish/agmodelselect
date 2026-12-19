@@ -123,13 +123,6 @@ def matching_revision_replaces_and_deletes(factory: StoreFactory, location: Path
     assert store.read(ModelGetRequest(key=KEY)) is None
 
 
-def mismatched_replacement_key_is_rejected(factory: StoreFactory, location: Path) -> None:
-    store = factory(location)
-    other = _record(ModelKey(id="other-model"), "r1")
-    _raises(ErrorCode.INVALID_CONTRACT, lambda: _write(store, KEY, None, other))
-    assert store.read(ModelGetRequest(key=KEY)) is None
-
-
 def versions_are_distinct_keys(factory: StoreFactory, location: Path) -> None:
     store = factory(location)
     versioned = ModelKey(id=KEY.id, version="2")
@@ -207,7 +200,6 @@ PROMISES: tuple[Callable[[StoreFactory, Path], None], ...] = (
     create_over_existing_conflicts,
     stale_revision_conflicts_and_changes_nothing,
     matching_revision_replaces_and_deletes,
-    mismatched_replacement_key_is_rejected,
     versions_are_distinct_keys,
     reads_are_detached_copies,
     concurrent_creates_have_one_winner,
@@ -218,7 +210,7 @@ PROMISES: tuple[Callable[[StoreFactory, Path], None], ...] = (
 def check_promise(
     promise: Callable[[StoreFactory, Path], None], factory: StoreFactory, location: Path
 ) -> None:
-    """Run one promise, then close every store it opened that has ``close()``."""
+    """Run one promise, then close every store it opened."""
     opened: list[MetadataStore] = []
 
     def tracked(path: Path) -> MetadataStore:
@@ -230,9 +222,7 @@ def check_promise(
         promise(tracked, location)
     finally:
         for store in opened:
-            close = getattr(store, "close", None)
-            if callable(close):
-                close()
+            store.close()
 
 
 def run_contract(factory: StoreFactory) -> list[PromiseResult]:

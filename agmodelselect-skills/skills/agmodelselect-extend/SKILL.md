@@ -24,13 +24,14 @@ metadata:
 
 # agmodelselect-extend
 
-agmodelselect has four extension points. Each is a small structural
-contract; none requires subclassing.
+agmodelselect has four extension points. A store subclasses the
+`MetadataStore` base class; the others are structural contracts that need
+no subclassing.
 
 | Extension | Contract | Template | Proof |
 | --- | --- | --- | --- |
 | Framework or client adapter | function returning `ExecutionBinding` | `assets/adapter_template.py` | `assets/test_adapter.py` |
-| Durable metadata store | `MetadataStore` protocol | `assets/store_template.py` | `scripts/check_store.py`, `assets/test_store_contract.py` |
+| Durable metadata store | `MetadataStore` base class | `assets/store_template.py` | `scripts/check_store.py`, `assets/test_store_contract.py` |
 | Metric evidence | `MetricEvaluator` callable | [references/evaluator.md](references/evaluator.md) | project tests |
 | Event forwarding | `EventSink` callable | [references/evaluator.md](references/evaluator.md) | project tests |
 
@@ -51,14 +52,16 @@ Copy this checklist and keep it current:
    [references/store.md](references/store.md), or
    [references/evaluator.md](references/evaluator.md).
 2. Copy the template into the project and replace only the dependency
-   specific parts: the client calls, or the SQL statements.
+   specific parts: the client calls, or the store. SQLite, PostgreSQL, and
+   Redis stores are built in (`agmodelselect.stores`); write a store only
+   for another database, starting from the closest built-in module.
 3. Prove it.
    - Adapter: adapt `assets/test_adapter.py` to a fake of the real client
      and run it. It must cover sync, async, streaming, retryable versus
      permanent failures, and a health probe that never generates.
    - Store: from the project, run
      `python scripts/check_store.py package.module:create_store --path src`
-     until it prints `All 10 store promises held.`, then add
+     until it prints `All 9 store promises held.`, then add
      `assets/store_contract.py` and `assets/test_store_contract.py` to the
      project's tests. Never weaken a promise to make it pass.
 4. Check what leaves the process. Descriptors and stores hold JSON
@@ -75,7 +78,7 @@ Copy this checklist and keep it current:
 - Raise `RetryableModelError` only for failures that are safe to repeat.
   The runtime still retries only when the caller sets `idempotent=True`.
 - Report `Usage` only from the provider's real numbers, with a `unit`.
-- A store raises `AGModelSelectError(ErrorInfo(code=ErrorCode.CONFLICT, ...))`
+- A store raises `revision_conflict()` from `agmodelselect.persistence`
   on a revision mismatch. It never merges, retries, or overwrites.
 - A store never restores model objects. After a restart, callers reattach
   through `ModelUpdateRequest(model=...)`.

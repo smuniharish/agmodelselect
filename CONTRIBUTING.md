@@ -15,7 +15,7 @@ implement a category contract or are wrapped in an `ExecutionBinding`.
 1. Read the
    [architecture overview](https://agmodelselect.readthedocs.io/en/latest/architecture/).
 2. Open an issue first for changes to the public contracts, selection or
-   fallback behavior, the storage protocol, or an integration.
+   fallback behavior, the storage contract, or an integration.
 3. Keep each change focused, with tests and documentation for anything a user
    can observe.
 

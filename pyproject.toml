@@ -47,6 +47,8 @@ dependencies = [
 langchain = ["langchain-core>=1.9.5,<2"]
 agno = ["agno>=3.3.4,<4"]
 openai = ["openai>=2.54.0,<3"]
+postgres = ["psycopg[binary,pool]>=3.3.10,<4"]
+redis = ["redis>=8.2.1,<9"]
 
 [project.urls]
 Homepage = "https://github.com/smuniharish/agmodelselect"
@@ -89,6 +91,8 @@ source-include = [
 [tool.pytest.ini_options]
 addopts = "-ra --strict-config --strict-markers -m 'not benchmark'"
 testpaths = ["tests"]
+# The integration tests reuse the extend skill's executable store contract.
+pythonpath = ["agmodelselect-skills/skills/agmodelselect-extend/assets"]
 filterwarnings = ["error"]
 markers = ["benchmark: opt-in registry performance measurements"]
 
@@ -144,6 +148,8 @@ convention = "google"
 "agmodelselect-skills/**/scripts/*.py" = ["ARG", "D", "T201"]
 "agmodelselect-skills/**/assets/*.py" = ["ARG", "D"]
 "agmodelselect-skills/**/evals/files/**/*.py" = ["ARG", "D", "T201"]
+# sqlite3 has no identifier quoting; TableName's pattern restricts the interpolated table name.
+"src/agmodelselect/stores/sqlite.py" = ["S608"]
 
 [tool.ruff.format]
 docstring-code-format = true

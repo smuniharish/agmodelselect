@@ -21,18 +21,22 @@ They do not require a provider SDK or agent framework.
 
 ## Optional extras
 
-Each extra adds one bridge in `agmodelselect.integrations`. Install only the
-ones your application uses, for example
+Each extra adds one optional backend. Install only the ones your application
+uses, for example
 `"agmodelselect[langchain] @ git+https://github.com/smuniharish/agmodelselect"`.
 
-| Extra | Installs | Bridge |
+| Extra | Installs | Adds |
 | --- | --- | --- |
-| `langchain` | `langchain-core` | Chat models and embeddings |
-| `agno` | `agno` | `Agent.run` / `arun` |
-| `openai` | `openai` | Responses API clients |
+| `langchain` | `langchain-core` | Bridge for chat models and embeddings |
+| `agno` | `agno` | Bridge for `Agent.run` / `arun` |
+| `openai` | `openai` | Bridge for Responses API clients |
+| `postgres` | `psycopg[binary,pool]` | `agmodelselect.stores.postgres` metadata store |
+| `redis` | `redis` | `agmodelselect.stores.redis` metadata store |
 
+The SQLite metadata store uses only the standard library and needs no extra.
 See [Integrations](../integrations/index.md) for ecosystem workflows and the
-compatibility boundary of each optional framework bridge.
+compatibility boundary of each optional framework bridge, and
+[Persistence](../guide/persistence.md) for the stores.
 
 ## From a checkout
 

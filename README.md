@@ -70,6 +70,9 @@ How AGModelSelect addresses each one:
 - **Metadata and live objects kept apart.** Descriptors are JSON-safe and
   reject credential-like keys; model objects are never stored, and you
   reattach them after a restart.
+- **Durable, shareable registries.** Built-in SQLite, PostgreSQL, and Redis
+  metadata stores write with atomic revision compare-and-swap, so processes
+  sharing a registry never silently overwrite each other.
 - **Typed and concurrency-safe.** The package ships type hints; CI tests
   Python 3.12 to 3.14.
 
@@ -89,6 +92,10 @@ Optional extras:
 | `langchain` | `langchain_chat` and `langchain_embeddings` with LangChain Core 1.x |
 | `agno` | `agno_agent` with Agno 3.x |
 | `openai` | `openai_responses` with the OpenAI Python SDK 2.x |
+| `postgres` | `agmodelselect.stores.postgres` metadata store with psycopg 3 |
+| `redis` | `agmodelselect.stores.redis` metadata store with redis-py 8 |
+
+The SQLite metadata store needs no extra.
 
 AGXAI, feedback-manager, Resourcera, and Sufficiency Engine are installed as
 required dependencies. See [Integrations](docs/integrations/index.md) for how
@@ -237,6 +244,9 @@ each run offline in CI:
   hard limits, rejection reasons, and planned fallback.
 - [Local models](https://github.com/smuniharish/agmodelselect/blob/main/examples/local_models.py):
   language, embedding, and reranking contracts with plain Python objects.
+- [Persistent registry](https://github.com/smuniharish/agmodelselect/blob/main/examples/persistent_registry.py):
+  a SQLite store that keeps metadata across a restart, then reattaches the
+  model.
 - [Framework bridges](https://github.com/smuniharish/agmodelselect/blob/main/examples/optional_models.py):
   LangChain and Agno models behind the same runtime, with no network
   calls.

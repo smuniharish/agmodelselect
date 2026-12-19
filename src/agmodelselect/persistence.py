@@ -1,11 +1,14 @@
 """Metadata-only storage boundary. Live objects are never sent to a store."""
 
+from abc import ABC, abstractmethod
 from copy import deepcopy
 from threading import RLock
-from typing import Protocol
+from typing import Self
+
+from pydantic import model_validator
 
 from .contracts import Contract, Identifier, ModelGetRequest, ModelKey, ModelRecord
-from .errors import ErrorCode, failure
+from .errors import AGModelSelectError, ErrorCode, failure
 
 
 class StoredModel(Contract):
@@ -20,33 +23,71 @@ class StorageSnapshotRequest(Contract):
 
 
 class StorageWriteRequest(ModelGetRequest):
-    """Replace or delete one record when its revision matches."""
+    """Replace or delete one record when its revision matches.
+
+    ``expected_revision=None`` means the record must not exist yet.
+    """
 
     expected_revision: Identifier | None = None
     replacement: StoredModel | None = None
 
+    @model_validator(mode="after")
+    def matching_key(self) -> Self:
+        """Reject a replacement stored under a different model key."""
+        if self.replacement is not None and self.replacement.model.descriptor.key != self.key:
+            raise ValueError("replacement descriptor key must match the written key")
+        return self
 
-class MetadataStore(Protocol):
-    """Store detached copies and atomically compare-and-swap by exact model key."""
 
+class MetadataStore(ABC):
+    """Base class for stores of detached records with atomic compare-and-swap writes.
+
+    Subclasses implement ``read``, ``snapshot``, and ``write``. Stores that own
+    connections override ``close``; every store is a context manager.
+    """
+
+    @abstractmethod
     def read(self, request: ModelGetRequest, /) -> StoredModel | None:
         """Return a detached copy of one record, or ``None``."""
 
+    @abstractmethod
     def snapshot(self, request: StorageSnapshotRequest, /) -> tuple[StoredModel, ...]:
         """Return detached copies of every record."""
 
+    @abstractmethod
     def write(self, request: StorageWriteRequest, /) -> None:
-        """Atomically replace or delete one record, or raise a conflict."""
+        """Atomically replace or delete one record, or raise ``conflict``.
+
+        The write applies only when the stored revision equals
+        ``request.expected_revision`` (``None`` when absent).
+        """
+
+    def close(self) -> None:
+        """Release resources the store owns; the default store owns none."""
+        return None
+
+    def __enter__(self) -> Self:
+        """Return the store for use in a ``with`` block."""
+        return self
+
+    def __exit__(self, *_exc_info: object) -> None:
+        """Close the store when the ``with`` block exits."""
+        self.close()
 
 
-class InMemoryMetadataStore:
+def revision_conflict() -> AGModelSelectError:
+    """Return the error every store raises when a compare-and-swap fails."""
+    return failure(ErrorCode.CONFLICT, "Stored model revision changed")
+
+
+class InMemoryMetadataStore(MetadataStore):
     """Thread-safe default metadata store."""
 
     def __init__(self) -> None:
         self._records: dict[ModelKey, StoredModel] = {}
         self._lock = RLock()
 
-    def read(self, request: ModelGetRequest) -> StoredModel | None:
+    def read(self, request: ModelGetRequest, /) -> StoredModel | None:
         """Return a detached copy of one record, or ``None``."""
         with self._lock:
             item = self._records.get(request.key)
@@ -58,18 +99,16 @@ class InMemoryMetadataStore:
             entries = tuple(self._records.values())
         return tuple(_detached(entry) for entry in entries)
 
-    def write(self, request: StorageWriteRequest) -> None:
-        """Atomically replace or delete one record, or raise a conflict."""
+    def write(self, request: StorageWriteRequest, /) -> None:
+        """Atomically replace or delete one record, or raise ``conflict``."""
         with self._lock:
             current = self._records.get(request.key)
             if (current.revision if current else None) != request.expected_revision:
-                raise failure(ErrorCode.CONFLICT, "Stored model revision changed")
+                raise revision_conflict()
             if request.replacement is None:
                 self._records.pop(request.key, None)
-            elif request.replacement.model.descriptor.key == request.key:
-                self._records[request.key] = _detached(request.replacement)
             else:
-                raise failure(ErrorCode.INVALID_CONTRACT, "Replacement key does not match")
+                self._records[request.key] = _detached(request.replacement)
 
 
 def _detached(item: StoredModel) -> StoredModel:

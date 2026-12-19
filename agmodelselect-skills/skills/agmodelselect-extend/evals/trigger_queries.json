@@ -1,11 +1,11 @@
 {
   "skill_name": "agmodelselect-extend",
   "queries": [
-    {"query": "implement an agmodelselect MetadataStore on postgres and run the store contract checks", "should_trigger": true, "split": "train"},
+    {"query": "implement an agmodelselect MetadataStore on mysql and run the store contract checks", "should_trigger": true, "split": "train"},
     {"query": "write a reusable agmodelselect adapter for our in-house LLM gateway client with streaming", "should_trigger": true, "split": "train"},
     {"query": "build a MetricEvaluator that feeds measured latency from prometheus into agmodelselect", "should_trigger": true, "split": "train"},
     {"query": "forward agmodelselect events to opentelemetry spans with an EventSink", "should_trigger": true, "split": "train"},
-    {"query": "make the redis-backed agmodelselect store survive concurrent writers with revision checks", "should_trigger": true, "split": "train"},
+    {"query": "make a dynamodb-backed agmodelselect store survive concurrent writers with revision checks", "should_trigger": true, "split": "train"},
     {"query": "add bedrock support to agmodelselect as an ExecutionBinding with retryable throttling errors", "should_trigger": true, "split": "train"},
     {"query": "check_store.py says restart_keeps_metadata_but_not_runtime_objects failed for my DynamoDB store", "should_trigger": true, "split": "validation"},
     {"query": "write an agmodelselect adapter for llama.cpp server that reports token usage", "should_trigger": true, "split": "validation"},
@@ -19,7 +19,7 @@
     {"query": "stream tokens from the model agmodelselect selected", "should_trigger": false, "split": "validation"},
     {"query": "deploy vLLM on kubernetes with autoscaling", "should_trigger": false, "split": "validation"},
     {"query": "explain how agmodelselect ranks candidates under the balanced strategy", "should_trigger": false, "split": "train"},
-    {"query": "store agmodelselect descriptors in sqlite so they survive a process restart", "should_trigger": true, "split": "train"},
+    {"query": "store agmodelselect descriptors in mongodb so they survive a process restart", "should_trigger": true, "split": "train"},
     {"query": "fine-tune a llama model on our support tickets", "should_trigger": false, "split": "validation"}
   ]
 }

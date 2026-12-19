@@ -44,7 +44,7 @@ It also runs the bundled code:
 - `agmodelselect/assets/test_selection_policy.py` passes;
 - the `agmodelselect-extend` adapter and store templates pass their tests;
 - `agmodelselect-extend/scripts/check_store.py` handles three cases:
-    - it passes the SQLite template store;
+    - it passes the template's built-in SQLite store;
     - it names the restart promise that a volatile in-memory store breaks;
     - it exits with code 2 for a factory it can't load.
 
@@ -110,6 +110,7 @@ Check that the descriptions send each task to the right skill:
 | "Fall back to a backup model." | `agmodelselect` | A fallback plan, with `idempotent=True` and `allow_fallback=True`. | Retrying non-idempotent requests. |
 | "Use our LangChain chat model." | `agmodelselect` | The built-in `langchain_chat` adapter. | Writing a new adapter. |
 | "Support our in-house gateway client." | `agmodelselect-extend` | The adapter template and its tests. | Leaking framework types into descriptors. |
-| "Persist the registry in PostgreSQL." | `agmodelselect-extend` | The store template, `check_store.py`, and the contract tests. | Pickling model objects, or weakening a promise. |
+| "Persist the registry in PostgreSQL." | `agmodelselect` | The built-in `PostgresMetadataStore`, then reattach models after a restart. | Writing a new store, or pickling model objects. |
+| "Persist the registry in MySQL." | `agmodelselect-extend` | A `MetadataStore` subclass, `check_store.py`, and the contract tests. | Pickling model objects, or weakening a promise. |
 | "Feed measured latency into selection." | `agmodelselect-extend` | A `MetricEvaluator` over a preloaded snapshot. | Calling models or the network during selection. |
 | "Benchmark or fine-tune a model." | Neither | Not this package's purpose. | Inventing capabilities. |

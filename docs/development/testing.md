@@ -14,7 +14,7 @@ provider SDKs or paid APIs.
 | `tests/contract` | Request validation, serialization, immutability, and custom capabilities |
 | `tests/unit` | Registry, selection (including property-based tests), execution, and the runnable examples |
 | `tests/concurrency` | Concurrent registration of one key: a single winner and no torn reads |
-| `tests/integration` | The optional bridges, with local fakes or mocked HTTP; skipped when an extra is absent |
+| `tests/integration` | The optional bridges, with local fakes or mocked HTTP, and the built-in metadata stores against the store contract; skipped when an extra or server is absent |
 | `tests/skill` | The Agent Skills: structure, API reference accuracy, scripts, and templates |
 | `tests/performance` | The opt-in benchmark (`-m benchmark`) |
 
@@ -24,6 +24,28 @@ To run the integration tests with every extra:
 uv sync --python 3.12 --locked --all-extras
 uv run --no-sync pytest tests/integration
 ```
+
+## Database stores
+
+The PostgreSQL and Redis store tests need disposable servers. Without them,
+those tests skip and the coverage floor fails. Start both with Podman (or
+Docker) and point the tests at them; each test uses its own table or key
+namespace and removes it afterwards:
+
+```bash
+podman run -d --rm --name agms-test-postgres -p 55432:5432 \
+  -e POSTGRES_USER=agms -e POSTGRES_PASSWORD=agms-local-test -e POSTGRES_DB=agms \
+  postgres:18-alpine
+podman run -d --rm --name agms-test-redis -p 56379:6379 redis:8
+
+export AGMODELSELECT_TEST_POSTGRES_URL=postgresql://agms:agms-local-test@127.0.0.1:55432/agms
+export AGMODELSELECT_TEST_REDIS_URL=redis://127.0.0.1:56379/0
+uv run pytest --cov
+
+podman stop agms-test-postgres agms-test-redis
+```
+
+CI runs the same images as job services.
 
 ## Static checks
 

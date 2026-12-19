@@ -245,8 +245,8 @@ def test_the_extension_templates_pass_their_tests(tmp_path: Path) -> None:
     completed = pytest_run(EXTEND / "assets", tmp_path)
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    # 10 store-contract promises and 7 adapter checks.
-    assert "17 passed" in completed.stdout
+    # 9 store-contract promises and 7 adapter checks.
+    assert "16 passed" in completed.stdout
 
 
 def test_the_store_check_passes_a_conforming_store() -> None:
@@ -261,7 +261,7 @@ def test_the_store_check_passes_a_conforming_store() -> None:
 
     assert completed.returncode == 0, completed.stderr
     assert report["ok"] is True
-    assert len(report["promises"]) == 10
+    assert len(report["promises"]) == 9
 
 
 def test_the_store_check_names_a_broken_promise(tmp_path: Path) -> None:
@@ -277,7 +277,7 @@ def test_the_store_check_names_a_broken_promise(tmp_path: Path) -> None:
 
     assert completed.returncode == 1
     assert "FAIL  restart_keeps_metadata_but_not_runtime_objects" in completed.stdout
-    assert completed.stdout.rstrip().endswith("1 of 10 store promises failed.")
+    assert completed.stdout.rstrip().endswith("1 of 9 store promises failed.")
 
 
 def test_the_store_check_rejects_an_unloadable_factory() -> None:

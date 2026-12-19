@@ -7,7 +7,7 @@ AGModelSelect has four extension points. None needs a framework.
 | A model | `LanguageModel`, `EmbeddingModel`, or `RerankingModel`, or an `ExecutionBinding` | `ModelRegistrationRequest(model=...)` or `binding=...` |
 | Capabilities | A namespaced `Capability` identifier, such as `acme.tool-calling` | The descriptor's `capabilities` |
 | Evidence | `MetricEvaluator`: `MetricRequest` in, `MetricResult` out | `RuntimeConfig(evaluator=...)` |
-| Storage | `MetadataStore`, storing only `StoredModel` records | `RuntimeConfig(store=...)` |
+| Storage | `MetadataStore` subclass, storing only `StoredModel` records | `RuntimeConfig(store=...)` |
 | Observability | `EventSink`, receiving `Event`s | `RuntimeConfig(event_sink=...)` |
 
 ## A custom model

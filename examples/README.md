@@ -4,6 +4,7 @@ Run the language, embedding, and reranking examples with just the core package:
 
 ```shell
 uv run python examples/local_models.py
+uv run python examples/persistent_registry.py
 ```
 
 Run the offline framework examples from the repository. No provider API key is required:

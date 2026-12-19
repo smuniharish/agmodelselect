@@ -12,7 +12,8 @@
 | Evaluation | `evaluation` | Hard constraints, evidence precedence, and rejections |
 | Selection | `selection` | Ranking, tie-breaking, and revision-bound plans |
 | Execution | `execution` | Timeouts, bounded retries, fallback, and output validation |
-| Persistence | `persistence` | The `MetadataStore` protocol and the in-memory store |
+| Persistence | `persistence` | The `MetadataStore` base class and the in-memory store |
+| Durable stores | `stores` | SQLite, PostgreSQL (extra), and Redis (extra) metadata stores |
 | Observability | `observability` | Structured events and the `EventSink` protocol |
 | Integrations | `integrations`, `integrations.ecosystem` | Optional framework bridges plus explicit AGXAI, feedback-manager, Resourcera, and Sufficiency Engine adapters |
 

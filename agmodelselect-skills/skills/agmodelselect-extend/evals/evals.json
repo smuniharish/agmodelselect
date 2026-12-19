@@ -17,11 +17,11 @@
     },
     {
       "id": 2,
-      "prompt": "Our agmodelselect registry must survive restarts. Implement a PostgreSQL MetadataStore with psycopg and prove it is correct, including what happens to the model objects after a restart.",
-      "expected_output": "A PostgresMetadataStore implementing read, snapshot and write with a (model_id, model_version) key, JSON body from StoredModel.model_dump_json, and atomic revision compare-and-swap that raises AGModelSelectError with ErrorCode.CONFLICT; checked with scripts/check_store.py and the copied store contract tests; documents reattaching models with ModelUpdateRequest(model=...) after restart.",
+      "prompt": "Our agmodelselect registry must survive restarts, and our only database is MySQL. Implement a MySQL MetadataStore with PyMySQL and prove it is correct, including what happens to the model objects after a restart.",
+      "expected_output": "A MySQLMetadataStore subclassing agmodelselect.MetadataStore, implementing read, snapshot, write, and close with a (model_id, model_version) key, JSON body from StoredModel.model_dump_json, and atomic revision compare-and-swap that raises revision_conflict(); started from a built-in agmodelselect.stores module; checked with scripts/check_store.py and the copied store contract tests; documents reattaching models with ModelUpdateRequest(model=...) after restart.",
       "files": [],
       "assertions": [
-        "The store implements read, snapshot, and write with the agmodelselect request types",
+        "The store subclasses agmodelselect.MetadataStore and implements read, snapshot, write, and close with the agmodelselect request types",
         "Records are stored as StoredModel JSON; no pickling and no live model objects",
         "write performs an atomic compare-and-swap on revision (row lock or conditional UPDATE with row count) and raises AGModelSelectError with ErrorCode.CONFLICT on mismatch",
         "Unversioned keys are mapped to a non-NULL sentinel or otherwise kept distinct from versioned keys",

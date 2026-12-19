@@ -36,7 +36,7 @@ skills/<skill>/
 | Skill | Scripts | Assets |
 | --- | --- | --- |
 | `agmodelselect` | `verify_setup.py`: environment, dependency ranges, and an offline select-then-execute cycle | `test_selection_policy.py` |
-| `agmodelselect-extend` | `check_store.py`: runs the ten store promises against any store factory | `adapter_template.py`, `test_adapter.py`, `store_template.py`, `store_contract.py`, `test_store_contract.py` |
+| `agmodelselect-extend` | `check_store.py`: runs the nine store promises against any store factory | `adapter_template.py`, `test_adapter.py`, `store_template.py`, `store_contract.py`, `test_store_contract.py` |
 
 Every Agent Skills host reads the same directories, so there is no separate
 copy for Claude Code, Codex, Cursor, or GitHub Copilot.

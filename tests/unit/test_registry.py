@@ -93,9 +93,8 @@ def test_metadata_snapshots_and_runtime_reattachment(descriptor, echo):
     with pytest.raises(AGModelSelectError) as conflict:
         store.write(StorageWriteRequest(key=descriptor.key, expected_revision="wrong"))
     assert conflict.value.info.code == ErrorCode.CONFLICT
-    with pytest.raises(AGModelSelectError) as mismatch:
-        store.write(StorageWriteRequest(key=ModelKey(id="other"), replacement=stored))
-    assert mismatch.value.info.code == ErrorCode.INVALID_CONTRACT
+    with pytest.raises(ValidationError, match="replacement descriptor key"):
+        StorageWriteRequest(key=ModelKey(id="other"), replacement=stored)
     assert store.read(ModelGetRequest(key=ModelKey(id="other"))) is None
     restarted = ModelRuntime(RuntimeConfig(store=store))
     get = ModelGetRequest(key=descriptor.key)

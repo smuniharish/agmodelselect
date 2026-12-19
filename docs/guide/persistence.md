@@ -11,18 +11,81 @@ The registry keeps two things apart:
 
 ## Stores
 
-The default `InMemoryMetadataStore` needs no infrastructure. To keep metadata
-across restarts, pass your own store:
+The default `InMemoryMetadataStore` needs no infrastructure and keeps
+metadata for the life of the process. To keep metadata across restarts, or
+to share one registry between processes, use a built-in durable store:
 
-```python
-runtime = ModelRuntime(RuntimeConfig(store=my_store))
-```
+| Store | Module | Install | Fits |
+| --- | --- | --- | --- |
+| `SQLiteMetadataStore` | `agmodelselect.stores.sqlite` | nothing extra | one machine, a file next to the application |
+| `PostgresMetadataStore` | `agmodelselect.stores.postgres` | `agmodelselect[postgres]` | services already running PostgreSQL |
+| `RedisMetadataStore` | `agmodelselect.stores.redis` | `agmodelselect[redis]` | services already running Redis |
 
-A `MetadataStore` provides atomic, revision-checked writes and detached reads
-and snapshots. It never pickles Python objects. No database backend is built
-in; the [`agmodelselect-extend` skill](../agent-skills/agmodelselect-extend.md)
-includes a SQLite template and an executable contract with ten promises a
-store must keep.
+Each store takes one config object and is a context manager that releases
+its connections:
+
+=== "SQLite"
+
+    ```python
+    from pathlib import Path
+
+    from agmodelselect.stores.sqlite import SQLiteMetadataStore, SQLiteStoreConfig
+
+    with SQLiteMetadataStore(SQLiteStoreConfig(path=Path("registry.sqlite3"))) as store:
+        runtime = ModelRuntime(RuntimeConfig(store=store))
+    ```
+
+=== "PostgreSQL"
+
+    ```python
+    import os
+
+    from pydantic import SecretStr
+
+    from agmodelselect.stores.postgres import PostgresMetadataStore, PostgresStoreConfig
+
+    config = PostgresStoreConfig(conninfo=SecretStr(os.environ["REGISTRY_DSN"]))
+    with PostgresMetadataStore(config) as store:
+        runtime = ModelRuntime(RuntimeConfig(store=store))
+    ```
+
+=== "Redis"
+
+    ```python
+    import os
+
+    from pydantic import SecretStr
+
+    from agmodelselect.stores.redis import RedisMetadataStore, RedisStoreConfig
+
+    config = RedisStoreConfig(url=SecretStr(os.environ["REGISTRY_REDIS_URL"]))
+    with RedisMetadataStore(config) as store:
+        runtime = ModelRuntime(RuntimeConfig(store=store))
+    ```
+
+Every store writes with an atomic compare-and-swap on the record's revision,
+so two processes that update the same model never silently overwrite each
+other: the second one gets a `conflict` error and retries from a fresh read.
+
+| Store | How a write stays atomic |
+| --- | --- |
+| SQLite | `BEGIN IMMEDIATE` takes the file's write lock, then the revision is compared |
+| PostgreSQL | One conditional `INSERT`, `UPDATE`, or `DELETE`, checked by its affected-row count |
+| Redis | One Lua script compares and writes both hashes on the server |
+
+Stores hold `StoredModel` JSON only. They never pickle Python objects, and
+connection strings are `SecretStr`, so they never appear in reprs, logs, or
+errors. A store that can't connect raises `backend_failure` without the
+connection details.
+
+The table name (SQL) or key namespace (Redis) is configurable, so several
+registries can share one database.
+
+For another database, subclass `MetadataStore`. Python refuses to create a
+subclass that misses `read`, `snapshot`, or `write`. The
+[`agmodelselect-extend` skill](../agent-skills/agmodelselect-extend.md)
+includes an executable contract with the nine promises every built-in store
+keeps.
 
 ## After a restart
 

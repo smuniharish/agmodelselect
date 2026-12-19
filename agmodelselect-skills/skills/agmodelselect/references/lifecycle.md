@@ -41,9 +41,23 @@ plans.
 
 ## Restarts and reattachment
 
-Bindings live in process memory only. A durable `MetadataStore` (see the
-agmodelselect-extend skill) restores descriptors after a restart, but not
-model objects. Reattach each one explicitly:
+Bindings live in process memory only. A durable store restores descriptors
+after a restart, but not model objects. Use a built-in one:
+
+```python
+from agmodelselect.stores.sqlite import SQLiteMetadataStore, SQLiteStoreConfig
+
+store = SQLiteMetadataStore(SQLiteStoreConfig(path=Path("registry.sqlite3")))
+runtime = ModelRuntime(RuntimeConfig(store=store))
+```
+
+`agmodelselect.stores.postgres` (extra `postgres`, `PostgresStoreConfig`)
+and `agmodelselect.stores.redis` (extra `redis`, `RedisStoreConfig`) work
+the same way and are safe to share between processes. For any other
+database, use the agmodelselect-extend skill. Close the store, or use it as
+a context manager, when the application shuts down.
+
+Reattach each model object explicitly:
 
 ```python
 stored = runtime.get(ModelGetRequest(key=key))

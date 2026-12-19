@@ -10,7 +10,10 @@ All notable changes are listed here. The project follows
   resource-aware execution admission, and task-readiness assessment.
 - Set the supported Python range to 3.12–3.14 and removed the CrewAI extra,
   whose Pydantic constraint conflicts with the required ecosystem packages.
-- Added the in-memory model registry and metadata-only storage protocol.
+- Added the in-memory model registry and the `MetadataStore` base class for
+  metadata-only storage with revision compare-and-swap writes.
+- Added durable SQLite, PostgreSQL (`postgres` extra), and Redis (`redis`
+  extra) metadata stores in `agmodelselect.stores`.
 - Added typed language, reasoning, embedding, and reranking categories, discovery, metric evidence, deterministic selection, and
   revision-bound fallback plans.
 - Added sync and async execution, async streaming, health probes, and safe observability hooks.

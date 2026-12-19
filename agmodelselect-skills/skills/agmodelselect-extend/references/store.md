@@ -4,17 +4,29 @@
 revisions in a `MetadataStore`. Live model objects and bindings always stay
 in process memory.
 
-## Protocol
+## Base class
 
 ```python
-class MetadataStore(Protocol):
+class MetadataStore(ABC):
+    @abstractmethod
     def read(self, request: ModelGetRequest, /) -> StoredModel | None: ...
+    @abstractmethod
     def snapshot(self, request: StorageSnapshotRequest, /) -> tuple[StoredModel, ...]: ...
+    @abstractmethod
     def write(self, request: StorageWriteRequest, /) -> None: ...
+    def close(self) -> None: ...  # no-op default; override to release connections
 ```
 
+- Subclass it; Python refuses to instantiate a subclass that misses a
+  method. Every store is a context manager that calls `close()` on exit.
 - `StoredModel(model: ModelRecord, revision: str)`.
-- `StorageWriteRequest(key, expected_revision, replacement)`.
+- `StorageWriteRequest(key, expected_revision, replacement)`. It cannot be
+  built with a replacement stored under a different key, so stores never
+  check that themselves.
+
+Before writing a store, check the built-in ones in `agmodelselect.stores`:
+`sqlite`, `postgres` (extra `postgres`), and `redis` (extra `redis`). Each
+passes every promise below.
 
 ## Promises (checked by `scripts/check_store.py`)
 
@@ -26,20 +38,18 @@ class MetadataStore(Protocol):
    delete, and changes nothing.
 5. A matching revision replaces (`replacement` set) or deletes
    (`replacement=None`).
-6. A replacement whose descriptor key differs from `key` raises
-   `invalid_contract`.
-7. `ModelKey(id="a")` and `ModelKey(id="a", version="2")` are distinct.
-8. Returned records are detached: mutating them never changes stored
+6. `ModelKey(id="a")` and `ModelKey(id="a", version="2")` are distinct.
+7. Returned records are detached: mutating them never changes stored
    data.
-9. Concurrent creates of one key have exactly one winner; the rest get
+8. Concurrent creates of one key have exactly one winner; the rest get
    `conflict`.
-10. A second runtime opened on the same storage sees the descriptor with
-    `execution_attached=False`, and can reattach with
-    `ModelUpdateRequest(model=...)` and then execute.
+9. A second runtime opened on the same storage sees the descriptor with
+   `execution_attached=False`, and can reattach with
+   `ModelUpdateRequest(model=...)` and then execute.
 
-Raise errors as `AGModelSelectError(ErrorInfo(code=..., message=...))`.
-The registry passes their codes through. Any other exception becomes
-`backend_failure` with a generic message.
+Raise conflicts with `agmodelselect.persistence.revision_conflict()`.
+The registry passes `AGModelSelectError` codes through. Any other exception
+becomes `backend_failure` with a generic message.
 
 ## Implementation notes
 
@@ -51,13 +61,13 @@ The registry passes their codes through. Any other exception becomes
 - Do compare-and-swap in one atomic step: a transaction with a row lock
   (`BEGIN IMMEDIATE` on SQLite, `SELECT ... FOR UPDATE` on PostgreSQL), a
   conditional `UPDATE ... WHERE revision = ?` with a row-count check, or a
-  conditional write (`ConditionExpression` on DynamoDB, `WATCH`/`MULTI` on
+  conditional write (`ConditionExpression` on DynamoDB, a Lua script on
   Redis).
 - `snapshot` is called for every list, discovery, and selection. Keep it
   to one query and avoid N+1 reads. Registries that are too large for
   that need filtering upstream, before agmodelselect.
-- The application owns connections. Expose `close()`; the contract calls
-  it when present.
+- The application owns connections. Override `close()`; the contract
+  calls it on every store it opens.
 
 ## Restart and reattachment
 
