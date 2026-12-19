@@ -5,6 +5,20 @@ All notable changes are listed here. The project follows
 
 ## 0.2.0
 
+- Added outcome feedback through Feedback Manager (`feedback-manager>=0.4.0`), now a required
+  dependency. `record_selection` stores a decision, `report_outcome` stores how an execution went,
+  `retract_outcome` withdraws a report, and `load_history` returns a `FeedbackHistory` snapshot for
+  one task. Pass it as `ModelSelectionRequest.history` to add a confidence-weighted
+  `historical_feedback` ranking component. It only reorders eligible deployments and applies only
+  to the same task and exact deployment key, including the version. `CandidateScore.feedback` and
+  `ModelSelectionResult.feedback_influenced` report its effect. `RegistrySettings.feedback_manager`
+  accepts a configured manager, and the new error codes are `feedback_unavailable` and
+  `feedback_rejected`.
+- Added the optional `observability` extra (`agxai>=2.0.2`) and
+  `agmodelselect.observability.AGXAISelectionRecorder`, which records finished decisions as AGXAI
+  evidence and decisions. The core never imports it.
+- Breaking: removed `FeedbackEvidence`, which was stored but never used. Report outcomes with
+  `report_outcome` instead.
 - Breaking: a profile that declares `unavailable` is now always excluded. Previously, fresh
   `available` evidence overrode it, and stale evidence turned it into `unknown`, which passed the
   default soft availability check. The rejection field is now `profile.availability`, which

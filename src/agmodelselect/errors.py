@@ -15,6 +15,8 @@ class ErrorCode(StrEnum):
     INVALID_OUTPUT = "invalid_output"
     CONFLICT = "conflict"
     ADMISSION_DENIED = "admission_denied"
+    FEEDBACK_UNAVAILABLE = "feedback_unavailable"
+    FEEDBACK_REJECTED = "feedback_rejected"
 
 
 class ErrorInfo(BaseModel):

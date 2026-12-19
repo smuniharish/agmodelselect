@@ -11,4 +11,5 @@ model reference. The application remains responsible for model calls and telemet
 - [Evaluation](guide/evaluation.md): estimate cost and test token capacity.
 - [Selection](guide/selection.md): rank candidates and enforce governance.
 - [Evidence ingestion](guide/evidence.md): submit availability, benchmarks, and observations.
+- [Outcome feedback](guide/feedback.md): rank by how earlier executions actually went.
 - [API reference](api/index.md): see the typed request and response contracts.

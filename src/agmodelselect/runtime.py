@@ -1,4 +1,6 @@
-"""Public facade for model registration, evidence, and selection."""
+"""Public facade for model registration, evidence, selection, and outcome feedback."""
+
+from feedback_manager import FeedbackManager
 
 from .contracts import (
     ModelDiscoveryRequest,
@@ -12,6 +14,15 @@ from .contracts import (
 )
 from .discovery import _matching
 from .evaluation import _evaluate, _evaluation_time
+from .feedback import (
+    FeedbackHistoryRequest,
+    OutcomeRetraction,
+    OutcomeRetractionRequest,
+    SelectionRecord,
+    SelectionRecordRequest,
+    _FeedbackLedger,
+)
+from .history import FeedbackHistory, OutcomeObservation, OutcomeReportRequest
 from .operations import (
     EvidenceReceipt,
     ModelGetRequest,
@@ -30,10 +41,17 @@ from .selection import _select
 
 
 class AGModelSelect:
-    """Select from existing LLM deployments without invoking them."""
+    """Select from existing LLM deployments without invoking them.
+
+    Registry and selection operations are synchronous and in memory. Feedback operations are
+    asynchronous because they go through Feedback Manager's asynchronous API; selection never
+    writes feedback on its own.
+    """
 
     def __init__(self, settings: RegistrySettings | None = None) -> None:
-        self._registry = _ModelRegistry(settings or RegistrySettings())
+        settings = settings or RegistrySettings()
+        self._registry = _ModelRegistry(settings)
+        self._feedback = _FeedbackLedger(settings.feedback_manager or FeedbackManager())
 
     def register(self, request: ModelRegistrationRequest) -> RegisteredModel:
         """Register a model profile and its process-local reference."""
@@ -90,6 +108,24 @@ class AGModelSelect:
     def refresh(self, request: RefreshRequest) -> EvidenceReceipt:
         """Atomically add a batch of external evidence for one deployment; never fetches."""
         return self._registry.append(request.key, request.evidence)
+
+    async def record_selection(self, request: SelectionRecordRequest) -> SelectionRecord:
+        """Store a selection decision in Feedback Manager; this is not an execution outcome."""
+        return await self._feedback.record_selection(request)
+
+    async def report_outcome(self, request: OutcomeReportRequest) -> OutcomeObservation:
+        """Store how the application's execution of a deployment went, for future ranking."""
+        return await self._feedback.report_outcome(request)
+
+    async def retract_outcome(self, request: OutcomeRetractionRequest) -> OutcomeRetraction:
+        """Retract a reported outcome so later history snapshots exclude it."""
+        return await self._feedback.retract_outcome(request)
+
+    async def load_history(self, request: FeedbackHistoryRequest) -> FeedbackHistory:
+        """Load a task's admissible outcomes as an immutable snapshot for ``select``."""
+        return await self._feedback.load_history(
+            request, (entry.record.profile.key for entry in self._registry.snapshot())
+        )
 
 
 ModelRuntime = AGModelSelect

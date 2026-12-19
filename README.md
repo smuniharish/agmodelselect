@@ -21,11 +21,18 @@ rejected, and what was unknown. Nothing connects to a provider or invokes a mode
 
 ## Install
 
-Python 3.12–3.14. Pydantic is the only direct runtime dependency. No SDK, external service, or database
-is required. To install from the repository:
+Python 3.12–3.14. The direct runtime dependencies are Pydantic and Feedback Manager, which keeps
+outcome feedback in memory by default. No provider SDK, external service, or database is required.
+To install from the repository:
 
 ```bash
 uv pip install "agmodelselect @ git+https://github.com/smuniharish/agmodelselect.git"
+```
+
+To also record selection decisions with AGXAI, install the `observability` extra:
+
+```bash
+uv pip install "agmodelselect[observability] @ git+https://github.com/smuniharish/agmodelselect.git"
 ```
 
 ## Quickstart
@@ -73,7 +80,8 @@ if decision.selected is not None:
 Use the [registration guide](docs/guide/registration.md) to implement the optional `SelectableLLM` ABC
 or register through composition. See [evaluation](docs/guide/evaluation.md) for token pricing and
 context sizing, [evidence ingestion](docs/guide/evidence.md) for application observations, and
-[selection](docs/guide/selection.md) for ranking and governance. [Runnable examples](examples/README.md)
+[selection](docs/guide/selection.md) for ranking and governance. Report how executions went as
+[outcome feedback](docs/guide/feedback.md) so later selections can rank by it. [Runnable examples](examples/README.md)
 use LangChain-like, Agno-like, CrewAI-like, and custom models without importing those frameworks.
 
 ## 0.2 migration

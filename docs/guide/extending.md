@@ -7,10 +7,11 @@
 - **Apply custom governance:** Write a `CustomPolicy` function against `PolicyRequest`. Use
   supplied metadata only if the policy explicitly needs it. Return `False` to reject a deployment.
   Exceptions from trusted callbacks propagate to the application; they are not treated as approvals.
-- **Integrate external systems:** Send `decision.model_dump(mode="json")` to your own audit layer
-  (including AGXAI if used by your application). Map feedback from an external Feedback Manager to
-  `FeedbackEvidence` or externally evaluated `BenchmarkEvidence`. There is no bundled integration
-  extra.
+- **Integrate external systems:** Send `decision.model_dump(mode="json")` to your own audit layer,
+  or record it with the optional [AGXAI recorder](feedback.md#observability-with-agxai). Report
+  execution results as [outcome feedback](feedback.md), and submit externally evaluated quality as
+  `BenchmarkEvidence`. Configure Feedback Manager itself, for example its store or LearnWeave
+  bridge, and pass it in `RegistrySettings(feedback_manager=...)`.
 - **Restore process state:** Persist profiles and typed observations separately in your application.
   On startup, create or retrieve the actual clients yourself, register them with the saved
   profiles, and submit evidence to their exact keys. Do not serialize model clients.

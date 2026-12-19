@@ -83,18 +83,17 @@ benchmark evidence carry a `source` (how the value was obtained) and a task scop
 | `BenchmarkEvidence` | `measured`, `estimated`, or `declared` | Required `task` | Quality, for the requested benchmark and task |
 | `AvailabilityEvidence` | None | None | Availability status |
 | `TelemetryEvidence` | None | None | Retained only; never aggregated |
-| `FeedbackEvidence` | None | None | Retained only; never aggregated |
 
 - `SelectionConstraints.metric_sources` limits which sources can satisfy a performance or
   benchmark value. A performance record with an `unknown` source carries no value, so it only
-  marks the metric as unknown. Availability, telemetry, and feedback evidence have no source, so
+  marks the metric as unknown. Availability and telemetry evidence have no source, so
   this setting does not filter them.
 - Performance evidence scoped to another task is ignored, and benchmark evidence must match the
   requested task. Other evidence types apply to every task.
 - `FreshnessPolicy` sets maximum ages for availability, performance, and benchmark evidence,
   measured from `evaluated_at` (or the current UTC time, read once per operation). Evidence dated
-  after `evaluated_at` plus `max_future_skew` is never used. Telemetry and feedback are not used
-  for decisions, so no freshness rule applies to them.
+  after `evaluated_at` plus `max_future_skew` is never used. Telemetry is not used for decisions,
+  so no freshness rule applies to it.
 - Stale and future-dated evidence is reported in `DecisionEvidence.freshness`. It is treated as
   missing, never as zero or as a pass, so it cannot satisfy `require_available`, a latency
   limit, a quality threshold, or `required_concurrency`.
@@ -114,6 +113,25 @@ Two controls limit who can influence selection:
   not vetted.
 - Expose `record_evidence` and `refresh` only to authenticated, authorized application
   components, and verify governance evidence independently where required.
+
+### Outcome feedback
+
+[Outcome feedback](guide/feedback.md) is stored by Feedback Manager, not in the registry. It can
+only reorder deployments that already passed every hard constraint; it never makes a deployment
+eligible. Each outcome carries the exact deployment key (including the version), the task,
+`observed_at`, `confidence`, a caller-supplied `source` label, and the Feedback Manager record ID,
+which `CandidateScore.feedback` reports for every score it influenced.
+
+- History applies only to the same task and the exact key. It is excluded when dated after
+  `evaluated_at` plus `max_future_skew`, or older than `HistoricalFeedback.max_age`. Below
+  `min_samples` of summed confidence, it is ignored.
+- Retracted, cancelled, and expired records are never loaded. Records that do not parse as
+  outcomes for the queried key and task are skipped and counted, not repaired.
+- Store failures raise `feedback_unavailable`; they are never treated as empty history or as a
+  recorded outcome. Recording a selection does not record a successful execution.
+- Like evidence, `source` and `confidence` are caller labels. Expose `report_outcome` and
+  `retract_outcome` only to trusted application components, and use Feedback Manager's tenancy,
+  redaction, and lifecycle policies where records need further control.
 
 ### Bounded in-memory storage
 

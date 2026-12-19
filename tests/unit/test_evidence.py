@@ -10,7 +10,6 @@ from agmodelselect import (
     AvailabilityStatus,
     BenchmarkEvidence,
     EvidenceSource,
-    FeedbackEvidence,
     FreshnessPolicy,
     FreshnessStatus,
     LLMProfile,
@@ -46,9 +45,6 @@ def test_evidence_refresh_appends_and_version_mismatch_is_atomic(runtime, observ
         time_to_first_token_ms=10,
         metadata={"trace": ["external"]},
     )
-    feedback = FeedbackEvidence(
-        observed_at=observed, reference="app", rating=0.8, outcome="accepted"
-    )
     availability = AvailabilityEvidence(observed_at=observed, reference="ops", status="available")
     mismatch = BenchmarkEvidence(
         benchmark="eval",
@@ -62,13 +58,13 @@ def test_evidence_refresh_appends_and_version_mismatch_is_atomic(runtime, observ
     receipt = runtime.record_evidence(RecordEvidenceRequest(key=profile.key, evidence=observation))
     assert (receipt.appended, receipt.total) == (1, 1)
     with pytest.raises(AGModelSelectError, match="version"):
-        runtime.refresh(RefreshRequest(key=profile.key, evidence=(feedback, mismatch)))
+        runtime.refresh(RefreshRequest(key=profile.key, evidence=(availability, mismatch)))
     assert runtime.get(ModelGetRequest(key=profile.key)).evidence == (observation,)
-    receipt = runtime.refresh(RefreshRequest(key=profile.key, evidence=(feedback, availability)))
-    assert (receipt.appended, receipt.total) == (2, 3)
+    receipt = runtime.refresh(RefreshRequest(key=profile.key, evidence=(availability,)))
+    assert (receipt.appended, receipt.total) == (1, 2)
     observation.metadata.clear()
     rows = runtime.get(ModelGetRequest(key=profile.key)).evidence
-    assert [item.kind for item in rows] == ["telemetry", "feedback", "availability"]
+    assert [item.kind for item in rows] == ["telemetry", "availability"]
     assert rows[0].metadata == {"trace": ["external"]}
     rows[0].metadata.clear()
     assert runtime.get(ModelGetRequest(key=profile.key)).evidence[0].metadata == {
@@ -208,7 +204,6 @@ def test_performance_scope_provenance_source_restrictions_and_availability(runti
         ),
         (TelemetryEvidence, {"actual_cost": "0.001"}),
         (TelemetryEvidence, {}),
-        (FeedbackEvidence, {}),
         (AvailabilityEvidence, {"status": "available", "observed_at": "2026-01-01T00:00:00"}),
     ],
 )

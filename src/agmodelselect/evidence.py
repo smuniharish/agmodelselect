@@ -13,7 +13,6 @@ from ._types import (
     Metadata,
     NonNegative,
     TokenCount,
-    UnitInterval,
     UtcDatetime,
 )
 
@@ -143,26 +142,7 @@ class TelemetryEvidence(_Observation):
         return self
 
 
-class FeedbackEvidence(_Observation):
-    """External user feedback or evaluation outcome, not a benchmark score."""
-
-    kind: Literal["feedback"] = "feedback"
-    rating: UnitInterval | None = None
-    outcome: Identifier | None = None
-
-    @model_validator(mode="after")
-    def valid_feedback(self) -> Self:
-        """Require a rating or an outcome."""
-        if self.rating is None and self.outcome is None:
-            raise ValueError("feedback requires a rating or an outcome")
-        return self
-
-
 EvidenceRecord = Annotated[
-    PerformanceEvidence
-    | BenchmarkEvidence
-    | AvailabilityEvidence
-    | TelemetryEvidence
-    | FeedbackEvidence,
+    PerformanceEvidence | BenchmarkEvidence | AvailabilityEvidence | TelemetryEvidence,
     Field(discriminator="kind"),
 ]

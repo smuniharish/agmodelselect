@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from typing import Annotated, Self
 
+from feedback_manager import FeedbackManager
 from pydantic import ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
@@ -129,14 +130,21 @@ class EvidenceAdmissionPolicy(Contract):
 
 
 class RegistrySettings(Contract):
-    """In-memory registry configuration.
+    """Registry configuration and the Feedback Manager that stores outcome feedback.
 
     ``max_models`` bounds the number of registered deployments. ``max_evidence_records``
     bounds each deployment's retained history; when it is exceeded, the records with the
     oldest observation times are dropped. High-volume raw telemetry belongs in an external
     observability system. ``evidence_admission`` vets every evidence batch before storage.
+    ``feedback_manager`` receives selection decisions and execution outcomes; when omitted,
+    a new in-memory ``FeedbackManager`` is used.
     """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
 
     max_models: Annotated[int, Field(strict=True, ge=1, le=1_000_000)] = 10_000
     max_evidence_records: Annotated[int, Field(strict=True, ge=1, le=1_000_000)] = 1_000
     evidence_admission: EvidenceAdmissionPolicy | None = None
+    feedback_manager: SkipJsonSchema[FeedbackManager | None] = Field(
+        default=None, exclude=True, repr=False
+    )

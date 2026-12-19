@@ -30,6 +30,7 @@ from .evidence import (
     Money,
     PerformanceEvidence,
 )
+from .history import FeedbackSummary, HistoricalFeedback
 from .operations import ModelRecord
 from .profile import CapabilitySupport, Lifecycle, LLMProfile, Modalities, ModelKey, PricingUnit
 
@@ -402,16 +403,24 @@ class SoftPreferences(Contract):
 
 
 class ModelSelectionRequest(EvaluationOptions):
-    """Eligibility options and a bounded ranking policy."""
+    """Eligibility options and a bounded ranking policy.
+
+    ``history`` adds recorded execution outcomes for ``task`` as a ranking dimension among
+    eligible deployments; it never changes eligibility. Without it, selection uses only
+    profile and external evidence (cold start).
+    """
 
     strategy: Strategy = Strategy.BALANCED
     weights: SoftPreferences | None = None
     missing_metrics: MissingMetricPolicy = MissingMetricPolicy.LAST
     candidate_limit: Annotated[int, Field(ge=1, le=100_000)] = 10_000
+    history: HistoricalFeedback | None = None
 
     @model_validator(mode="after")
     def validate_ranking(self) -> Self:
         """Require weights only for weighted ranking and capabilities for capability-first."""
+        if self.history is not None and self.history.history.task != self.task:
+            raise ValueError("feedback history must belong to the requested task")
         if self.strategy == Strategy.WEIGHTED:
             if self.weights is None or not any(self.weights.model_dump().values()):
                 raise ValueError("weighted strategy requires at least one positive weight")
@@ -434,7 +443,12 @@ class ScoreContribution(Contract):
 
 
 class CandidateScore(Contract):
-    """Eligible deployment with a live reference and serializable ranking evidence."""
+    """Eligible deployment with a live reference and serializable ranking evidence.
+
+    ``known_weight`` sums the weights of known profile and evidence dimensions; historical
+    feedback is excluded from it, so a deployment without history is never ranked last for
+    that reason alone. ``feedback`` is set when the request supplied history.
+    """
 
     model: object = Field(exclude=True, repr=False)
     evaluation: ModelEvaluationResult
@@ -442,6 +456,7 @@ class CandidateScore(Contract):
     rank: int
     contributions: tuple[ScoreContribution, ...]
     known_weight: NonNegative
+    feedback: FeedbackSummary | None = None
     explanation: str
 
     @property
@@ -451,7 +466,11 @@ class CandidateScore(Contract):
 
 
 class ModelSelectionResult(Contract):
-    """Selected deployment or none, plus ranked alternatives and rejection evidence."""
+    """Selected deployment or none, plus ranked alternatives and rejection evidence.
+
+    ``feedback_influenced`` is true when historical feedback changed the order of the
+    eligible deployments compared with ranking without it.
+    """
 
     selected: CandidateScore | None
     alternatives: tuple[CandidateScore, ...]
@@ -465,4 +484,5 @@ class ModelSelectionResult(Contract):
     constraints: SelectionConstraints
     filters: ModelFilter
     evaluated_at: UtcDatetime
+    feedback_influenced: bool = False
     explanation: str

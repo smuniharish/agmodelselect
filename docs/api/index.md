@@ -17,6 +17,15 @@ Each runtime operation takes exactly one request. The public types below are imp
 ::: agmodelselect.contracts
 ::: agmodelselect.evidence
 
+## Outcome feedback
+
+::: agmodelselect.history
+::: agmodelselect.feedback
+
+## Observability (optional extra)
+
+::: agmodelselect.observability
+
 ## Errors
 
 ::: agmodelselect.errors.AGModelSelectError

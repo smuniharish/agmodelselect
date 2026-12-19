@@ -26,6 +26,7 @@ nav = [
     { "Evaluation" = "guide/evaluation.md" },
     { "Selection" = "guide/selection.md" },
     { "External evidence" = "guide/evidence.md" },
+    { "Outcome feedback" = "guide/feedback.md" },
     { "Errors" = "guide/errors.md" },
     { "Extending" = "guide/extending.md" },
   ] },

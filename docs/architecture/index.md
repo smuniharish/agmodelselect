@@ -18,5 +18,11 @@ from scoring its way past a hard limit. Model references appear only in the regi
 non-serialized response fields. The decision explains the evaluated state, not the current health
 of a deployment after the snapshot. Applications own any recheck and invocation.
 
+Outcome feedback flows through Feedback Manager rather than the registry. The application reports
+how executions went; `load_history` turns those records into an immutable snapshot that selection
+uses as one more ranking input among eligible deployments. Selection itself performs no I/O, so a
+request and snapshot always produce the same decision. The optional `agmodelselect.observability`
+module records finished decisions with AGXAI and is never imported by the core.
+
 The registry is in-memory by design. External persistence, paid API access, streaming orchestration,
 and training are not runtime responsibilities.

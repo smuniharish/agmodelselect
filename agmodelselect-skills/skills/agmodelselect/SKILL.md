@@ -1,6 +1,6 @@
 ---
 name: agmodelselect
-description: Register existing LLM deployments, discover and evaluate candidates, select models using hard constraints and ranking preferences, and record external model evidence with AGModelSelect.
+description: Register existing LLM deployments, discover and evaluate candidates, select models using hard constraints and ranking preferences, record external model evidence, and rank by reported execution outcomes with AGModelSelect.
 metadata:
   version: "0.2.0"
 ---
@@ -21,5 +21,9 @@ metadata:
    `RegistrySettings.max_evidence_records`, so keep raw telemetry in an observability system.
    Use `EvidenceAdmissionPolicy` to admit only trusted evidence, and pass `expected_revision`
    on updates that must not overwrite a concurrent change.
+6. After the application runs the selected model, `await report_outcome(...)` with the exact key,
+   task, outcome, and observation time. Load history with `await load_history(...)` and pass it as
+   `ModelSelectionRequest(history=HistoricalFeedback(history=...))`. History only reorders
+   eligible deployments; never report success just because a selection was made.
 
 See the [user guide](https://agmodelselect.readthedocs.io/en/latest/guide/) for request contracts.

@@ -1,6 +1,7 @@
 """Rank eligible candidates by known evidence and deterministic deployment keys."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Context, Decimal, localcontext
 
 from .contracts import (
@@ -20,7 +21,8 @@ from .contracts import (
 )
 from .errors import ErrorCode, failure
 from .evaluation import _evaluate, _evaluation_time
-from .profile import _key_order
+from .history import FeedbackSummary, HistoricalFeedback, HistoryStatus, OutcomeObservation
+from .profile import ModelKey, _key_order
 from .registry import _Entry
 
 _WEIGHTS = {
@@ -48,13 +50,82 @@ class _Rank:
     contributions: tuple[ScoreContribution, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class _History:
+    summary: FeedbackSummary
+    utility: Decimal | None
+
+
+def _history(
+    feedback: HistoricalFeedback,
+    keys: list[ModelKey],
+    now: datetime,
+    request: ModelSelectionRequest,
+) -> dict[ModelKey, _History]:
+    latest = now + request.constraints.freshness.max_future_skew
+    grouped: dict[ModelKey, list[OutcomeObservation]] = {key: [] for key in keys}
+    for item in feedback.history.observations:
+        if item.key in grouped:
+            grouped[item.key].append(item)
+    histories: dict[ModelKey, _History] = {}
+    with localcontext(Context(prec=50)):
+        minimum = Decimal(str(feedback.min_samples))
+        for key, rows in grouped.items():
+            rows.sort(key=lambda row: (row.observed_at, row.feedback_id))
+            used: list[OutcomeObservation] = []
+            stale = future = 0
+            for row in rows:
+                if row.observed_at > latest:
+                    future += 1
+                elif feedback.max_age is not None and now - row.observed_at > feedback.max_age:
+                    stale += 1
+                else:
+                    used.append(row)
+            samples = sum((Decimal(str(row.confidence)) for row in used), Decimal(0))
+            utility = (
+                sum(
+                    (Decimal(str(row.confidence)) * Decimal(str(row.utility)) for row in used),
+                    Decimal(0),
+                )
+                / samples
+                if used
+                else None
+            )
+            if not used:
+                status = HistoryStatus.NONE
+            elif samples >= minimum:
+                status = HistoryStatus.USED
+            else:
+                status = HistoryStatus.INSUFFICIENT
+            histories[key] = _History(
+                FeedbackSummary(
+                    status=status,
+                    observations=len(used),
+                    effective_samples=float(samples),
+                    utility=float(utility) if utility is not None else None,
+                    newest_observed_at=used[-1].observed_at if used else None,
+                    excluded_stale=stale,
+                    excluded_future=future,
+                    feedback_ids=tuple(row.feedback_id for row in used),
+                ),
+                utility if status == HistoryStatus.USED else None,
+            )
+    return histories
+
+
 def _ranking(
-    candidates: list[_Candidate], request: ModelSelectionRequest, weights: SoftPreferences
+    candidates: list[_Candidate],
+    request: ModelSelectionRequest,
+    weights: SoftPreferences,
+    histories: dict[ModelKey, _History],
 ) -> list[_Rank]:
     limits: dict[Metric, tuple[Decimal, Decimal]] = {}
     metric_weights = {key: Decimal(str(getattr(weights, key.value))) for key in Metric}
     capability_weight = Decimal(str(weights.capabilities))
-    scale = max(capability_weight, *metric_weights.values())
+    feedback_weight = (
+        Decimal(str(request.history.weight)) if histories and request.history else Decimal(0)
+    )
+    scale = max(capability_weight, feedback_weight, *metric_weights.values())
     for metric, weight in metric_weights.items():
         if weight:
             known = [row.values[metric] for row in candidates if metric in row.values]
@@ -65,6 +136,7 @@ def _ranking(
     with localcontext(Context(prec=50)):
         weights_by_metric = {metric: metric_weights[metric] / scale for metric in limits}
         relative_capability_weight = capability_weight / scale
+        relative_feedback_weight = feedback_weight / scale
         for candidate in candidates:
             components: list[tuple[str, Decimal, Decimal]] = []
             for metric, (lower, upper) in limits.items():
@@ -83,8 +155,14 @@ def _ranking(
                     )
                 )
             known_weight = sum((weight for _, _, weight in components), Decimal(0))
+            history = histories.get(candidate.evaluation.key)
+            if history is not None and history.utility is not None:
+                components.append(
+                    ("historical_feedback", history.utility, relative_feedback_weight)
+                )
+            total_weight = sum((weight for _, _, weight in components), Decimal(0))
             numerator = sum((utility * weight for _, utility, weight in components), Decimal(0))
-            score = min(Decimal(1), numerator / known_weight) if known_weight else None
+            score = min(Decimal(1), numerator / total_weight) if total_weight else None
             contributions = tuple(
                 ScoreContribution(dimension=dimension, utility=float(utility), weight=float(weight))
                 for dimension, utility, weight in components
@@ -102,9 +180,12 @@ def _ranking(
     )
 
 
-def _scores(ranked: list[_Rank], missing: MissingMetricPolicy) -> tuple[CandidateScore, ...]:
+def _scores(
+    ranked: list[_Rank], missing: MissingMetricPolicy, histories: dict[ModelKey, _History]
+) -> tuple[CandidateScore, ...]:
     scores: list[CandidateScore] = []
     for index, row in enumerate(ranked):
+        history = histories.get(row.candidate.evaluation.key)
         explanation = "Highest-ranked eligible deployment under the requested preferences."
         if index:
             best = ranked[0]
@@ -114,6 +195,8 @@ def _scores(ranked: list[_Rank], missing: MissingMetricPolicy) -> tuple[Candidat
                 explanation = "Lower weighted score than the selected deployment."
             else:
                 explanation = "Tied with the selected deployment; sorted later by deployment key."
+        if history is not None and history.utility is not None:
+            explanation += " Recorded outcomes for this task contributed to the score."
         scores.append(
             CandidateScore(
                 model=row.candidate.entry.model,
@@ -122,6 +205,7 @@ def _scores(ranked: list[_Rank], missing: MissingMetricPolicy) -> tuple[Candidat
                 score=float(row.score) if row.score is not None else None,
                 contributions=row.contributions,
                 known_weight=float(row.known_weight),
+                feedback=history.summary if history is not None else None,
                 explanation=explanation,
             )
         )
@@ -160,7 +244,25 @@ def _select(entries: tuple[_Entry, ...], request: ModelSelectionRequest) -> Mode
             eligible.append(_Candidate(entry, result, values))
         else:
             rejected.append(result)
-    scores = _scores(_ranking(eligible, request, weights), request.missing_metrics)
+    histories: dict[ModelKey, _History] = {}
+    if request.history is not None:
+        histories = _history(
+            request.history, [row.evaluation.key for row in eligible], now, request
+        )
+    ranked = _ranking(eligible, request, weights, histories)
+    influenced = bool(histories) and [row.candidate.evaluation.key for row in ranked] != [
+        row.candidate.evaluation.key for row in _ranking(eligible, request, weights, {})
+    ]
+    scores = _scores(ranked, request.missing_metrics, histories)
+    explanation = "No deployment satisfied the requested requirements and policy."
+    if scores:
+        explanation = (
+            f"Ranked {len(scores)} eligible deployment(s) by {request.strategy.value}; "
+            f"missing metrics: {request.missing_metrics.value}; "
+            "ties use ID, version, then deployment."
+        )
+        if influenced:
+            explanation += " Recorded outcomes for this task changed the ranking."
     return ModelSelectionResult(
         selected=scores[0] if scores else None,
         alternatives=scores[1:],
@@ -174,11 +276,6 @@ def _select(entries: tuple[_Entry, ...], request: ModelSelectionRequest) -> Mode
         constraints=request.constraints,
         filters=request.filters,
         evaluated_at=now,
-        explanation=(
-            f"Ranked {len(scores)} eligible deployment(s) by {request.strategy.value}; "
-            f"missing metrics: {request.missing_metrics.value}; "
-            "ties use ID, version, then deployment."
-            if scores
-            else "No deployment satisfied the requested requirements and policy."
-        ),
+        feedback_influenced=influenced,
+        explanation=explanation,
     )
