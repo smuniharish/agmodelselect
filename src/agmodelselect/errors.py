@@ -13,6 +13,8 @@ class ErrorCode(StrEnum):
     INVALID_CONTRACT = "invalid_contract"
     LIMIT_EXCEEDED = "limit_exceeded"
     INVALID_OUTPUT = "invalid_output"
+    CONFLICT = "conflict"
+    ADMISSION_DENIED = "admission_denied"
 
 
 class ErrorInfo(BaseModel):

@@ -1,15 +1,21 @@
 """Evaluate one deployment with ordered checks and supplied evidence."""
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from itertools import chain
 
 from ._pricing import _estimate_cost
 from .contracts import (
     CheckStatus,
+    ConcurrencyCheck,
+    ConcurrencySource,
     ConstraintCheck,
     CostStatus,
     DecisionEvidence,
     EvaluationOptions,
+    EvidenceFreshness,
+    FreshnessStatus,
     Metric,
     MetricValue,
     ModelEvaluationResult,
@@ -27,6 +33,7 @@ from .evidence import (
     EvidenceSource,
     PerformanceEvidence,
     PerformanceMetric,
+    _Observation,
 )
 from .profile import DeploymentKind, Lifecycle
 from .registry import _Entry
@@ -37,6 +44,14 @@ _SOURCE_PRIORITY = {
     EvidenceSource.ESTIMATED: 2,
     EvidenceSource.MEASURED: 3,
 }
+_UNUSABLE = {
+    FreshnessStatus.STALE: RejectionCode.STALE_EVIDENCE,
+    FreshnessStatus.FUTURE: RejectionCode.FUTURE_EVIDENCE,
+}
+
+
+def _evaluation_time(options: EvaluationOptions) -> datetime:
+    return options.evaluated_at or datetime.now(UTC)
 
 
 @dataclass(slots=True)
@@ -62,11 +77,67 @@ class _Checks:
         self.checks.append(ConstraintCheck(field=name, status=status))
 
 
-def _performance(
-    entry: _Entry, options: EvaluationOptions
-) -> dict[PerformanceMetric, PerformanceEvidence]:
+def _current[T: _Observation](
+    name: str,
+    items: Iterable[T],
+    rank: Callable[[T], tuple[object, ...]],
+    max_age: timedelta | None,
+    now: datetime,
+    skew: timedelta,
+) -> tuple[T | None, EvidenceFreshness]:
+    # Only fresh observations compete; the newest unusable one explains a missing value.
+    best: T | None = None
+    unusable: dict[FreshnessStatus, T] = {}
+    for item in items:
+        if item.observed_at > now + skew:
+            status = FreshnessStatus.FUTURE
+        elif max_age is not None and now - item.observed_at > max_age:
+            status = FreshnessStatus.STALE
+        else:
+            if best is None or rank(item) >= rank(best):
+                best = item
+            continue
+        prior = unusable.get(status)
+        if prior is None or item.observed_at >= prior.observed_at:
+            unusable[status] = item
+    shown, status = best, FreshnessStatus.FRESH
+    if best is None:
+        unusable_states = (FreshnessStatus.STALE, FreshnessStatus.FUTURE)
+        status = next(
+            (state for state in unusable_states if state in unusable), FreshnessStatus.MISSING
+        )
+        shown = unusable.get(status)
+    return best, EvidenceFreshness(
+        field=name,
+        status=status,
+        observed_at=shown.observed_at if shown is not None else None,
+        age=now - shown.observed_at if shown is not None else None,
+        max_age=max_age,
+    )
+
+
+def _missing_code(freshness: EvidenceFreshness | None) -> RejectionCode:
+    if freshness is None:
+        return RejectionCode.UNKNOWN_METRIC
+    return _UNUSABLE.get(freshness.status, RejectionCode.UNKNOWN_METRIC)
+
+
+def _performance_rank(item: PerformanceEvidence) -> tuple[object, ...]:
     # Scope outranks source strength, then recency; ingestion order breaks exact ties.
-    best: dict[PerformanceMetric, PerformanceEvidence] = {}
+    return (
+        item.value is not None,
+        item.task is not None,
+        _SOURCE_PRIORITY[item.source],
+        item.observed_at,
+    )
+
+
+def _performance(
+    entry: _Entry, options: EvaluationOptions, now: datetime
+) -> tuple[
+    dict[PerformanceMetric, PerformanceEvidence], dict[PerformanceMetric, EvidenceFreshness]
+]:
+    grouped: dict[PerformanceMetric, list[PerformanceEvidence]] = {}
     for item in chain(entry.record.profile.performance, entry.history):
         if not isinstance(item, PerformanceEvidence):
             continue
@@ -77,51 +148,101 @@ def _performance(
             and item.source not in options.constraints.metric_sources
         ):
             continue
-        prior = best.get(item.metric)
-        if prior is None or (
-            item.value is not None,
-            item.task is not None,
-            _SOURCE_PRIORITY[item.source],
-            item.observed_at,
-        ) >= (
-            prior.value is not None,
-            prior.task is not None,
-            _SOURCE_PRIORITY[prior.source],
-            prior.observed_at,
-        ):
-            best[item.metric] = item
-    return best
+        grouped.setdefault(item.metric, []).append(item)
+    policy = options.constraints.freshness
+    best: dict[PerformanceMetric, PerformanceEvidence] = {}
+    freshness: dict[PerformanceMetric, EvidenceFreshness] = {}
+    for metric in PerformanceMetric:
+        if metric in grouped:
+            item, freshness[metric] = _current(
+                f"performance.{metric}",
+                grouped[metric],
+                _performance_rank,
+                policy.max_performance_age,
+                now,
+                policy.max_future_skew,
+            )
+            if item is not None:
+                best[metric] = item
+    return best, freshness
 
 
-def _benchmark(entry: _Entry, options: EvaluationOptions) -> BenchmarkEvidence | None:
+def _benchmark(
+    entry: _Entry, options: EvaluationOptions, now: datetime
+) -> tuple[BenchmarkEvidence | None, EvidenceFreshness | None]:
     identifier = options.requirements.benchmark
     if identifier is None:
-        return None
-    best: BenchmarkEvidence | None = None
-    for item in entry.history:
-        if (
-            isinstance(item, BenchmarkEvidence)
+        return None, None
+    policy = options.constraints.freshness
+    return _current(
+        f"benchmark.{identifier}",
+        (
+            item
+            for item in entry.history
+            if isinstance(item, BenchmarkEvidence)
             and item.benchmark == identifier
             and item.task == options.task
             and item.source in options.constraints.metric_sources
-            and (
-                best is None
-                or (_SOURCE_PRIORITY[item.source], item.observed_at)
-                >= (_SOURCE_PRIORITY[best.source], best.observed_at)
-            )
-        ):
-            best = item
-    return best
+        ),
+        lambda item: (_SOURCE_PRIORITY[item.source], item.observed_at),
+        policy.max_benchmark_age,
+        now,
+        policy.max_future_skew,
+    )
 
 
-def _availability(entry: _Entry) -> AvailabilityEvidence | None:
-    best: AvailabilityEvidence | None = None
-    for item in entry.history:
-        if isinstance(item, AvailabilityEvidence) and (
-            best is None or item.observed_at >= best.observed_at
-        ):
-            best = item
-    return best
+def _availability(
+    entry: _Entry, options: EvaluationOptions, now: datetime
+) -> tuple[AvailabilityStatus, AvailabilityEvidence | None, EvidenceFreshness]:
+    policy = options.constraints.freshness
+    latest, freshness = _current(
+        "availability",
+        (item for item in entry.history if isinstance(item, AvailabilityEvidence)),
+        lambda item: (item.observed_at,),
+        policy.max_availability_age,
+        now,
+        policy.max_future_skew,
+    )
+    if latest is not None:
+        return latest.status, latest, freshness
+    if freshness.status == FreshnessStatus.STALE:
+        return AvailabilityStatus.UNKNOWN, None, freshness
+    declared = entry.record.profile.availability
+    # An undated profile declaration cannot prove current availability under an age limit.
+    if policy.max_availability_age is not None and declared in {
+        AvailabilityStatus.AVAILABLE,
+        AvailabilityStatus.DEGRADED,
+    }:
+        declared = AvailabilityStatus.UNKNOWN
+    return declared, None, freshness
+
+
+def _concurrency(
+    entry: _Entry,
+    options: EvaluationOptions,
+    performance: dict[PerformanceMetric, PerformanceEvidence],
+    freshness: EvidenceFreshness | None,
+    checks: _Checks,
+) -> ConcurrencyCheck | None:
+    required = options.requirements.required_concurrency
+    if required is None:
+        return None
+    declared = entry.record.profile.limits.max_concurrency
+    observed = performance.get(PerformanceMetric.CONCURRENCY_LIMIT)
+    capacity: int | None = None
+    source = ConcurrencySource.UNKNOWN
+    if declared is not None:
+        capacity, source = declared, ConcurrencySource.DEPLOYMENT_LIMIT
+    elif observed is not None and observed.value is not None:
+        capacity, source = int(observed.value), ConcurrencySource.PERFORMANCE_EVIDENCE
+    checks.check(
+        "required_concurrency",
+        capacity is not None and capacity >= required,
+        _missing_code(freshness) if capacity is None else RejectionCode.METRIC_LIMIT,
+    )
+    return ConcurrencyCheck(
+        required=required, capacity=capacity, source=source, status=checks.checks[-1].status
+    )
 
 
 def _context_checks(entry: _Entry, options: EvaluationOptions, checks: _Checks) -> None:
@@ -189,11 +310,10 @@ def _governance_checks(entry: _Entry, options: EvaluationOptions, checks: _Check
             checks.check(name, passes, RejectionCode.GOVERNANCE)
 
 
-def _evaluate(entry: _Entry, options: EvaluationOptions) -> ModelEvaluationResult:
+def _evaluate(entry: _Entry, options: EvaluationOptions, now: datetime) -> ModelEvaluationResult:
     profile, requirements, limits = entry.record.profile, options.requirements, options.constraints
     checks = _Checks()
-    observed = _availability(entry)
-    availability = observed.status if observed is not None else profile.availability
+    availability, observed, availability_freshness = _availability(entry, options, now)
     checks.check(
         "lifecycle", entry.record.lifecycle == Lifecycle.REGISTERED, RejectionCode.UNAVAILABLE
     )
@@ -202,7 +322,9 @@ def _evaluate(entry: _Entry, options: EvaluationOptions) -> ModelEvaluationResul
         availability == AvailabilityStatus.AVAILABLE
         if limits.require_available
         else availability in {AvailabilityStatus.AVAILABLE, AvailabilityStatus.DEGRADED},
-        RejectionCode.UNAVAILABLE,
+        _UNUSABLE.get(availability_freshness.status, RejectionCode.UNAVAILABLE)
+        if availability == AvailabilityStatus.UNKNOWN
+        else RejectionCode.UNAVAILABLE,
         allow_unknown=not limits.require_available and availability == AvailabilityStatus.UNKNOWN,
     )
     for name, passes, code in _filter_checks(entry.record, options.filters):
@@ -216,6 +338,14 @@ def _evaluate(entry: _Entry, options: EvaluationOptions) -> ModelEvaluationResul
             "modalities", profile.modalities.covers(requirements.modalities), RejectionCode.MODALITY
         )
     _context_checks(entry, options, checks)
+    performance, performance_freshness = _performance(entry, options, now)
+    concurrency = _concurrency(
+        entry,
+        options,
+        performance,
+        performance_freshness.get(PerformanceMetric.CONCURRENCY_LIMIT),
+        checks,
+    )
     tokens = requirements.tokens
     cost_status, estimate = _estimate_cost(profile.pricing, tokens, limits.cost_currency)
     if limits.max_estimated_cost is not None:
@@ -228,23 +358,24 @@ def _evaluate(entry: _Entry, options: EvaluationOptions) -> ModelEvaluationResul
             if estimate is None
             else RejectionCode.METRIC_LIMIT,
         )
-    performance = _performance(entry, options)
     latency = performance.get(PerformanceMetric.P95_LATENCY_MS)
     latency_value = latency.value if latency is not None else None
     if limits.max_latency_ms is not None:
         checks.check(
             "max_latency_ms",
             latency_value is not None and latency_value <= limits.max_latency_ms,
-            RejectionCode.UNKNOWN_METRIC if latency_value is None else RejectionCode.METRIC_LIMIT,
+            _missing_code(performance_freshness.get(PerformanceMetric.P95_LATENCY_MS))
+            if latency_value is None
+            else RejectionCode.METRIC_LIMIT,
         )
     _governance_checks(entry, options, checks)
-    benchmark = _benchmark(entry, options)
+    benchmark, benchmark_freshness = _benchmark(entry, options, now)
     quality = benchmark.normalized_score if benchmark is not None else None
     if limits.min_quality is not None:
         checks.check(
             "min_quality",
             quality is not None and quality >= limits.min_quality,
-            RejectionCode.UNKNOWN_METRIC if quality is None else RejectionCode.METRIC_LIMIT,
+            _missing_code(benchmark_freshness) if quality is None else RejectionCode.METRIC_LIMIT,
         )
     throughput = performance.get(PerformanceMetric.TOKENS_PER_SECOND)
     metrics = tuple(
@@ -277,11 +408,17 @@ def _evaluate(entry: _Entry, options: EvaluationOptions) -> ModelEvaluationResul
         context_window=profile.context_window,
         requested_output_tokens=tokens.output_tokens if tokens else None,
         max_output_tokens=profile.max_output_tokens,
+        concurrency=concurrency,
         benchmark=benchmark.model_copy(update={"metadata": {}}) if benchmark is not None else None,
         performance=tuple(
             performance[metric].model_copy(update={"metadata": {}})
             for metric in PerformanceMetric
             if metric in performance
+        ),
+        freshness=(
+            availability_freshness,
+            *performance_freshness.values(),
+            *((benchmark_freshness,) if benchmark_freshness is not None else ()),
         ),
     )
     policy = options.custom_policy
@@ -301,6 +438,7 @@ def _evaluate(entry: _Entry, options: EvaluationOptions) -> ModelEvaluationResul
         checks.check(f"policy.{policy.id}", outcome, RejectionCode.CUSTOM_POLICY)
     return ModelEvaluationResult(
         key=profile.key,
+        evaluated_at=now,
         evidence=evidence,
         checks=tuple(checks.checks),
         rejections=tuple(checks.rejections),

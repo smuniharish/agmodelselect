@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -11,15 +11,21 @@ from agmodelselect import (
     BenchmarkEvidence,
     EvidenceSource,
     FeedbackEvidence,
+    FreshnessPolicy,
+    FreshnessStatus,
     LLMProfile,
     LLMRequirements,
     Metric,
+    MissingMetricPolicy,
+    ModelDiscoveryRequest,
     ModelEvaluationRequest,
     ModelGetRequest,
     ModelRegistrationRequest,
+    ModelSelectionRequest,
     PerformanceEvidence,
     RecordEvidenceRequest,
     RefreshRequest,
+    RejectionCode,
     SelectionConstraints,
     TelemetryEvidence,
 )
@@ -208,3 +214,275 @@ def test_performance_scope_provenance_source_restrictions_and_availability(runti
 def test_invalid_external_evidence(factory, extra, observed):
     with pytest.raises(ValidationError):
         factory.model_validate({"observed_at": observed, "reference": "source"} | extra)
+
+
+NOW = datetime(2026, 1, 2, tzinfo=UTC)
+HOUR = timedelta(hours=1)
+
+
+def _availability(at, status="available"):
+    return AvailabilityEvidence(observed_at=at, reference="ops", status=status)
+
+
+def _latency(at, value, source="measured"):
+    return PerformanceEvidence(
+        metric="p95_latency_ms", value=value, source=source, observed_at=at, reference="load"
+    )
+
+
+def _evaluate(runtime, key, *, at=NOW, task=None, requirements=None, **constraints):
+    return runtime.evaluate(
+        ModelEvaluationRequest(
+            key=key,
+            task=task,
+            requirements=requirements or LLMRequirements(),
+            constraints=SelectionConstraints(**constraints),
+            evaluated_at=at,
+        )
+    )
+
+
+def _freshness(result, field):
+    return next(item for item in result.evidence.freshness if item.field == field)
+
+
+@pytest.mark.parametrize(
+    ("age", "status", "availability", "check", "code"),
+    [
+        (HOUR - timedelta(seconds=1), FreshnessStatus.FRESH, "available", "passed", None),
+        (HOUR, FreshnessStatus.FRESH, "available", "passed", None),
+        (
+            HOUR + timedelta(microseconds=1),
+            FreshnessStatus.STALE,
+            "unknown",
+            "rejected",
+            RejectionCode.STALE_EVIDENCE,
+        ),
+    ],
+)
+def test_availability_age_boundary_and_hard_requirement(
+    runtime, profile, age, status, availability, check, code
+):
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    observed = _availability(NOW - age)
+    runtime.record_evidence(RecordEvidenceRequest(key=profile.key, evidence=observed))
+    policy = FreshnessPolicy(max_availability_age=HOUR)
+    result = _evaluate(runtime, profile.key, require_available=True, freshness=policy)
+    fresh = _freshness(result, "availability")
+    assert (fresh.status, fresh.observed_at, fresh.age, fresh.max_age) == (
+        status,
+        observed.observed_at,
+        age,
+        HOUR,
+    )
+    assert result.evidence.availability == availability
+    assert result.evidence.availability_evidence == (observed if code is None else None)
+    assert [item.status for item in result.checks if item.field == "availability"] == [check]
+    assert [item.code for item in result.rejections] == ([code] if code else [])
+    soft = _evaluate(runtime, profile.key, freshness=policy)
+    assert soft.eligible
+    assert soft.checks[1].status == ("passed" if code is None else "unknown_allowed")
+
+
+def test_stale_negative_observation_is_not_current_and_newest_stale_is_reported(runtime, profile):
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    newest = _availability(NOW - 2 * HOUR, "unavailable")
+    oldest = _availability(NOW - 3 * HOUR, "available")
+    runtime.refresh(RefreshRequest(key=profile.key, evidence=(newest, oldest)))
+    policy = FreshnessPolicy(max_availability_age=HOUR)
+    result = _evaluate(runtime, profile.key, freshness=policy)
+    assert result.evidence.availability == AvailabilityStatus.UNKNOWN
+    assert _freshness(result, "availability").observed_at == newest.observed_at
+    assert _evaluate(runtime, profile.key).evidence.availability == AvailabilityStatus.UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("declared", "max_age", "expected"),
+    [
+        (AvailabilityStatus.AVAILABLE, None, AvailabilityStatus.AVAILABLE),
+        (AvailabilityStatus.AVAILABLE, HOUR, AvailabilityStatus.UNKNOWN),
+        (AvailabilityStatus.DEGRADED, HOUR, AvailabilityStatus.UNKNOWN),
+        (AvailabilityStatus.UNAVAILABLE, HOUR, AvailabilityStatus.UNAVAILABLE),
+    ],
+)
+def test_missing_availability_evidence_and_undated_declarations(
+    runtime, declared, max_age, expected
+):
+    profile = LLMProfile(model_id="llm", name="LLM", availability=declared)
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    policy = FreshnessPolicy(max_availability_age=max_age)
+    result = _evaluate(runtime, profile.key, require_available=True, freshness=policy)
+    fresh = _freshness(result, "availability")
+    assert (fresh.status, fresh.observed_at, fresh.age) == (FreshnessStatus.MISSING, None, None)
+    assert result.evidence.availability == expected
+    assert result.eligible is (expected == AvailabilityStatus.AVAILABLE)
+    if not result.eligible:
+        assert result.rejections[0].code == RejectionCode.UNAVAILABLE
+
+
+def test_future_dated_evidence_is_ignored_unless_within_allowed_skew(runtime, profile):
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    future = _availability(NOW + HOUR)
+    runtime.record_evidence(RecordEvidenceRequest(key=profile.key, evidence=future))
+    result = _evaluate(runtime, profile.key, require_available=True)
+    fresh = _freshness(result, "availability")
+    assert (fresh.status, fresh.age) == (FreshnessStatus.FUTURE, -HOUR)
+    assert result.evidence.availability_evidence is None
+    assert result.rejections[0].code == RejectionCode.FUTURE_EVIDENCE
+    skewed = _evaluate(
+        runtime,
+        profile.key,
+        require_available=True,
+        freshness=FreshnessPolicy(max_future_skew=HOUR),
+    )
+    assert skewed.eligible
+    assert _freshness(skewed, "availability").status == FreshnessStatus.FRESH
+
+    current = _availability(NOW - HOUR, "degraded")
+    runtime.record_evidence(RecordEvidenceRequest(key=profile.key, evidence=current))
+    result = _evaluate(runtime, profile.key)
+    assert result.evidence.availability_evidence == current
+    assert _freshness(result, "availability").status == FreshnessStatus.FRESH
+
+
+def test_newer_evidence_wins_regardless_of_ingestion_order(runtime, profile):
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    newer, older = _availability(NOW - HOUR, "unavailable"), _availability(NOW - 2 * HOUR)
+    for item in newer, older:
+        runtime.record_evidence(RecordEvidenceRequest(key=profile.key, evidence=item))
+    assert _evaluate(runtime, profile.key).evidence.availability_evidence == newer
+    assert runtime.get(ModelGetRequest(key=profile.key)).evidence == (older, newer)
+
+
+def test_independent_thresholds_and_stale_metrics_become_unknown(runtime, profile):
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    at = NOW - 2 * HOUR
+    benchmark = BenchmarkEvidence(
+        benchmark="suite",
+        task="coding",
+        score=0.9,
+        source=EvidenceSource.MEASURED,
+        observed_at=at,
+        reference="lab",
+    )
+    runtime.refresh(
+        RefreshRequest(key=profile.key, evidence=(_availability(at), _latency(at, 20), benchmark))
+    )
+    requirements = LLMRequirements(benchmark="suite")
+    options = {
+        "task": "coding",
+        "requirements": requirements,
+        "require_available": True,
+        "max_latency_ms": 50,
+        "min_quality": 0.5,
+    }
+    mixed = FreshnessPolicy(
+        max_availability_age=3 * HOUR, max_performance_age=HOUR, max_benchmark_age=24 * HOUR
+    )
+    result = _evaluate(runtime, profile.key, freshness=mixed, **options)
+    assert [(item.field, item.status) for item in result.evidence.freshness] == [
+        ("availability", FreshnessStatus.FRESH),
+        ("performance.p95_latency_ms", FreshnessStatus.STALE),
+        ("benchmark.suite", FreshnessStatus.FRESH),
+    ]
+    assert [(item.code, item.field) for item in result.rejections] == [
+        (RejectionCode.STALE_EVIDENCE, "max_latency_ms")
+    ]
+    assert result.evidence.performance == ()
+    assert Metric.LATENCY in result.evidence.unknown_metrics
+    assert Metric.QUALITY not in result.evidence.unknown_metrics
+
+    expired = FreshnessPolicy(max_benchmark_age=HOUR)
+    stale_quality = _evaluate(runtime, profile.key, freshness=expired, **options)
+    assert [(item.code, item.field) for item in stale_quality.rejections] == [
+        (RejectionCode.STALE_EVIDENCE, "min_quality")
+    ]
+    assert stale_quality.evidence.benchmark is None
+    assert Metric.QUALITY in stale_quality.evidence.unknown_metrics
+
+    missing = _evaluate(
+        runtime, profile.key, **options | {"requirements": LLMRequirements(benchmark="other")}
+    )
+    assert _freshness(missing, "benchmark.other").status == FreshnessStatus.MISSING
+    assert missing.rejections[0].code == RejectionCode.UNKNOWN_METRIC
+
+
+def test_fresh_lower_priority_evidence_replaces_stale_measurement(runtime, profile):
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    stale = _latency(NOW - 2 * HOUR, 10)
+    declared = _latency(NOW - timedelta(minutes=5), 40, source="declared")
+    runtime.refresh(RefreshRequest(key=profile.key, evidence=(stale, declared)))
+    policy = FreshnessPolicy(max_performance_age=HOUR)
+    assert _evaluate(runtime, profile.key).evidence.performance == (stale,)
+    result = _evaluate(runtime, profile.key, freshness=policy)
+    assert result.evidence.performance == (declared,)
+    assert _freshness(result, "performance.p95_latency_ms").status == FreshnessStatus.FRESH
+
+
+def test_selection_applies_freshness_with_explanations(runtime):
+    for model_id, age in (("current", timedelta(minutes=5)), ("expired", 2 * HOUR)):
+        profile = LLMProfile(model_id=model_id, name=model_id)
+        runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+        runtime.refresh(
+            RefreshRequest(
+                key=profile.key, evidence=(_availability(NOW - age), _latency(NOW - age, 10))
+            )
+        )
+    policy = SelectionConstraints(
+        require_available=True,
+        freshness=FreshnessPolicy(max_availability_age=HOUR, max_performance_age=HOUR),
+    )
+    request = ModelSelectionRequest(strategy="latency_first", constraints=policy, evaluated_at=NOW)
+    decision = runtime.select(request)
+    assert decision.evaluated_at == NOW
+    assert decision.selected is not None
+    assert decision.selected.key.id == "current"
+    assert decision.selected.evaluation.evaluated_at == NOW
+    assert [(item.code, item.field) for item in decision.rejected[0].rejections] == [
+        (RejectionCode.STALE_EVIDENCE, "availability")
+    ]
+    discovered = runtime.discover(ModelDiscoveryRequest(constraints=policy, evaluated_at=NOW))
+    assert [item.key.id for item in discovered.matches] == ["current"]
+    assert runtime.select(request).model_dump_json() == decision.model_dump_json()
+
+    unknown_latency = ModelSelectionRequest(
+        strategy="latency_first",
+        missing_metrics="reject",
+        constraints=SelectionConstraints(freshness=policy.freshness),
+        evaluated_at=NOW,
+    )
+    rejected = runtime.select(unknown_latency).rejected
+    assert [(row.key.id, row.rejections[0].code) for row in rejected] == [
+        ("expired", RejectionCode.UNKNOWN_METRIC)
+    ]
+    last = runtime.select(
+        unknown_latency.model_copy(update={"missing_metrics": MissingMetricPolicy.LAST})
+    )
+    assert [row.key.id for row in (last.selected, *last.alternatives) if row] == [
+        "current",
+        "expired",
+    ]
+
+
+def test_timestamps_normalize_to_utc_and_default_to_current_time(runtime, profile):
+    india = timezone(timedelta(hours=5, minutes=30))
+    observed = _availability(datetime(2026, 1, 1, 5, 30, tzinfo=india))
+    assert observed.observed_at == datetime(2026, 1, 1, tzinfo=UTC)
+    assert observed.observed_at.tzinfo is UTC
+    request = ModelEvaluationRequest(key=profile.key, evaluated_at=observed.observed_at)
+    assert request.evaluated_at is not None
+    assert request.evaluated_at.tzinfo is UTC
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    before = datetime.now(UTC)
+    result = runtime.evaluate(ModelEvaluationRequest(key=profile.key))
+    assert before <= result.evaluated_at <= datetime.now(UTC)
+
+
+def test_profile_and_history_evidence_compete_by_observation_time(runtime):
+    newest, older = _latency(NOW - 2 * HOUR, 30), _latency(NOW - 3 * HOUR, 10)
+    profile = LLMProfile(model_id="llm", name="LLM", performance=(newest,))
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    runtime.record_evidence(RecordEvidenceRequest(key=profile.key, evidence=older))
+    result = _evaluate(runtime, profile.key, freshness=FreshnessPolicy(max_performance_age=HOUR))
+    assert _freshness(result, "performance.p95_latency_ms").observed_at == newest.observed_at
+    assert _evaluate(runtime, profile.key).evidence.performance == (newest,)

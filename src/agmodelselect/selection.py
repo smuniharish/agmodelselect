@@ -19,7 +19,7 @@ from .contracts import (
     Strategy,
 )
 from .errors import ErrorCode, failure
-from .evaluation import _evaluate
+from .evaluation import _evaluate, _evaluation_time
 from .profile import _key_order
 from .registry import _Entry
 
@@ -132,10 +132,11 @@ def _select(entries: tuple[_Entry, ...], request: ModelSelectionRequest) -> Mode
     if len(entries) > request.candidate_limit:
         raise failure(ErrorCode.LIMIT_EXCEEDED, "Selection candidate limit exceeded")
     weights = request.weights or _WEIGHTS[request.strategy]
+    now = _evaluation_time(request)
     eligible: list[_Candidate] = []
     rejected: list[ModelEvaluationResult] = []
     for entry in sorted(entries, key=lambda row: _key_order(row.record.profile.key)):
-        result = _evaluate(entry, request)
+        result = _evaluate(entry, request, now)
         if result.eligible and request.missing_metrics == MissingMetricPolicy.REJECT:
             missing = tuple(
                 RejectionReason(code=RejectionCode.UNKNOWN_METRIC, field=metric)
@@ -172,6 +173,7 @@ def _select(entries: tuple[_Entry, ...], request: ModelSelectionRequest) -> Mode
         requirements=request.requirements,
         constraints=request.constraints,
         filters=request.filters,
+        evaluated_at=now,
         explanation=(
             f"Ranked {len(scores)} eligible deployment(s) by {request.strategy.value}; "
             f"missing metrics: {request.missing_metrics.value}; "

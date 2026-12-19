@@ -1,8 +1,17 @@
 """Shared validation for selection contracts."""
 
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, TypeAlias
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, JsonValue, StringConstraints
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StringConstraints,
+)
 
 Identifier = Annotated[
     str, StringConstraints(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
@@ -22,6 +31,17 @@ NonNegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 UnitInterval = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 TokenCount = Annotated[int, Field(strict=True, ge=0, le=10**12)]
 TokenCapacity = Annotated[int, Field(strict=True, gt=0, le=10**12)]
+Concurrency = Annotated[int, Field(strict=True, gt=0, le=10**12)]
+PositiveDuration = Annotated[timedelta, Field(gt=timedelta(0))]
+NonNegativeDuration = Annotated[timedelta, Field(ge=timedelta(0))]
+
+
+def _to_utc(value: datetime) -> datetime:
+    return value.astimezone(UTC)
+
+
+UtcDatetime = Annotated[AwareDatetime, AfterValidator(_to_utc)]
+"""A timezone-aware timestamp normalized to UTC; naive timestamps are rejected."""
 
 _CREDENTIAL_KEYS = frozenset(
     {

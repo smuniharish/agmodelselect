@@ -1,20 +1,28 @@
 """Registry and external evidence request and response contracts."""
 
+from collections.abc import Callable
 from typing import Annotated, Self
 
 from pydantic import ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from ._types import Contract
+from ._types import Contract, Identifier
 from .evidence import EvidenceRecord
 from .profile import Lifecycle, LLMProfile, ModelKey, SelectableLLM
 
+Revision = Annotated[int, Field(strict=True, ge=1)]
+"""Registration revision; starts at 1 and increases with every update."""
+
 
 class ModelRecord(Contract):
-    """Serializable deployment profile and administrative state."""
+    """Serializable deployment profile, administrative state, and revision.
+
+    ``revision`` changes on each profile, lifecycle, or model update, not on evidence appends.
+    """
 
     profile: LLMProfile
     lifecycle: Lifecycle
+    revision: Revision
 
 
 class RegisteredModel(ModelRecord):
@@ -44,11 +52,16 @@ class ModelRegistrationRequest(Contract):
 
 
 class ModelUpdateRequest(Contract):
-    """Replace a profile at its exact key, optionally replacing its reference or state."""
+    """Replace a profile at its exact key, optionally replacing its reference or state.
+
+    Set ``expected_revision`` to the revision last read; the update then fails with
+    ``conflict`` if another writer changed the deployment first. Omit it to overwrite.
+    """
 
     profile: LLMProfile
     model: object | None = Field(default=None, exclude=True, repr=False)
     lifecycle: Lifecycle | None = None
+    expected_revision: Revision | None = None
 
     @model_validator(mode="after")
     def active_registry_state(self) -> Self:
@@ -65,13 +78,15 @@ class ModelGetRequest(Contract):
 
 
 class ModelGetResult(RegisteredModel):
-    """Deployment and its history in ingestion order."""
+    """Deployment and its retained history, oldest observation first (ties in ingestion order)."""
 
     evidence: tuple[EvidenceRecord, ...]
 
 
 class ModelUnregistrationRequest(ModelGetRequest):
-    """Remove a deployment and its history from this runtime."""
+    """Remove a deployment and its history; ``expected_revision`` guards against stale removal."""
+
+    expected_revision: Revision | None = None
 
 
 class RecordEvidenceRequest(ModelGetRequest):
@@ -87,8 +102,41 @@ class RefreshRequest(ModelGetRequest):
 
 
 class EvidenceReceipt(Contract):
-    """Report how many records were appended and the resulting history size."""
+    """Report records added, records dropped by retention, and the retained history size."""
 
     key: ModelKey
     appended: int
+    evicted: int
     total: int
+
+
+class EvidenceAdmissionRequest(Contract):
+    """Detached copies of an evidence batch submitted for one deployment."""
+
+    key: ModelKey
+    evidence: tuple[EvidenceRecord, ...]
+
+
+class EvidenceAdmissionPolicy(Contract):
+    """An application rule that must return true before an evidence batch is stored.
+
+    Use it to verify provenance the registry cannot check itself, such as allowed references
+    or signatures. It runs once per batch, outside the registry lock, and receives copies.
+    """
+
+    id: Identifier
+    check: Callable[[EvidenceAdmissionRequest], bool] = Field(exclude=True, repr=False)
+
+
+class RegistrySettings(Contract):
+    """In-memory registry configuration.
+
+    ``max_models`` bounds the number of registered deployments. ``max_evidence_records``
+    bounds each deployment's retained history; when it is exceeded, the records with the
+    oldest observation times are dropped. High-volume raw telemetry belongs in an external
+    observability system. ``evidence_admission`` vets every evidence batch before storage.
+    """
+
+    max_models: Annotated[int, Field(strict=True, ge=1, le=1_000_000)] = 10_000
+    max_evidence_records: Annotated[int, Field(strict=True, ge=1, le=1_000_000)] = 1_000
+    evidence_admission: EvidenceAdmissionPolicy | None = None

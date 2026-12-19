@@ -1,20 +1,24 @@
 name: Bug report
-description: Report a problem with AGModelSelect
+description: Report incorrect registration, evaluation, discovery, or selection behavior
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report a bug. Please fill out as much
-        of this form as you can; it helps us reproduce and fix the issue
-        faster. Never include API keys or other credentials.
+        Thanks for reporting a bug. AGModelSelect selects deployments; it never calls
+        models, so please reproduce the problem with stand-in model objects such as
+        `object()`.
+
+        **Never include API keys, tokens, credentials, private prompts, model output, or
+        private provider account details.** Report security vulnerabilities privately through
+        the repository's security advisory form instead.
 
   - type: input
     id: version
     attributes:
       label: AGModelSelect version
-      description: Output of `python -c "import importlib.metadata as m; print(m.version('agmodelselect'))"`, or the pinned version in your lockfile.
-      placeholder: "0.1.0.dev0"
+      description: Output of `python -c "import importlib.metadata as m; print(m.version('agmodelselect'))"`.
+      placeholder: "0.2.0"
     validations:
       required: true
 
@@ -23,48 +27,77 @@ body:
     attributes:
       label: Python version
       description: Output of `python --version`.
-      placeholder: "3.12.4"
+      placeholder: "3.12.11"
     validations:
       required: true
 
-  - type: textarea
-    id: what-happened
+  - type: dropdown
+    id: operation
     attributes:
-      label: What happened?
-      description: A clear and concise description of the bug.
-    validations:
-      required: true
-
-  - type: textarea
-    id: expected
-    attributes:
-      label: Expected behavior
-      description: What did you expect to happen instead?
+      label: Affected operation
+      options:
+        - register / update / unregister / get / list
+        - record_evidence / refresh
+        - evaluate (ModelEvaluationRequest)
+        - discover (ModelDiscoveryRequest)
+        - select (ModelSelectionRequest)
+        - Other
     validations:
       required: true
 
   - type: textarea
     id: repro
     attributes:
-      label: Minimal reproduction
+      label: Minimal reproducible example
       description: >
-        A minimal, self-contained code sample (ideally a runnable script with
-        local stand-in models) that reproduces the issue. Include the
-        `ModelSelectionRequest` or `ModelExecutionRequest`, and any custom
-        `MetadataStore`, `MetricEvaluator`, or integration in use.
+        A short, runnable script with stand-in model objects. Include the
+        `ModelRegistrationRequest`, the relevant `LLMProfile`, and the
+        `ModelEvaluationRequest`, `ModelDiscoveryRequest`, or `ModelSelectionRequest`.
       render: python
     validations:
       required: true
 
   - type: textarea
-    id: traceback
+    id: constraints
     attributes:
-      label: Relevant log output / traceback
-      description: Paste any error output, including the `ErrorInfo` code. This will be rendered as a code block automatically.
-      render: shell
+      label: Requirements and constraints
+      description: >
+        The `LLMRequirements` and `SelectionConstraints` used (including
+        `FreshnessPolicy`, `required_concurrency`, and `evaluated_at`), plus the
+        strategy and missing-metric policy for selection.
+      render: python
 
   - type: textarea
-    id: context
+    id: evidence
     attributes:
-      label: Additional context
-      description: Anything else that might be relevant (OS, LangChain/Agno/OpenAI version, deployment environment, etc.).
+      label: Evidence and custom policy
+      description: >
+        Recorded evidence that affects the decision (kind, source, task, `observed_at`,
+        and values) and a description of any `CustomPolicy`. Replace private metadata
+        and references with placeholders.
+      render: python
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: Which deployment should have been eligible, rejected, or selected, and why.
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: >
+        What happened instead. Include the relevant `checks`, `rejections` (code and field),
+        `DecisionEvidence.freshness`, or the selection `explanation`.
+    validations:
+      required: true
+
+  - type: textarea
+    id: error
+    attributes:
+      label: Error details
+      description: The exception type, `AGModelSelectError.info.code`, and traceback, if any.
+      render: shell

@@ -4,7 +4,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Literal, Self
 
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import Field, model_validator
 
 from ._types import (
     Contract,
@@ -14,6 +14,7 @@ from ._types import (
     NonNegative,
     TokenCount,
     UnitInterval,
+    UtcDatetime,
 )
 
 Money = Annotated[Decimal, Field(ge=0, max_digits=30, decimal_places=12)]
@@ -50,7 +51,7 @@ class AvailabilityStatus(StrEnum):
 
 
 class _Observation(Contract):
-    observed_at: AwareDatetime
+    observed_at: UtcDatetime
     reference: Identifier
     metadata: Metadata = Field(default_factory=dict, repr=False)
 

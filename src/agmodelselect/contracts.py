@@ -1,7 +1,7 @@
 """Public discovery, eligibility, governance, and ranking contracts."""
 
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Self
@@ -10,13 +10,17 @@ from pydantic import Field, model_validator
 
 from ._types import (
     CapabilityId,
+    Concurrency,
     Contract,
     Currency,
     Identifier,
     NonNegative,
+    NonNegativeDuration,
+    PositiveDuration,
     TokenCapacity,
     TokenCount,
     UnitInterval,
+    UtcDatetime,
 )
 from .evidence import (
     AvailabilityEvidence,
@@ -81,7 +85,11 @@ class TokenEstimate(Contract):
 
 
 class LLMRequirements(Contract):
-    """The model capabilities, data modalities, and task evidence to use."""
+    """The model capabilities, data modalities, workload, and task evidence to use.
+
+    ``required_concurrency`` is the number of concurrent requests the workload needs; a
+    deployment qualifies only when its known capacity is at least this value.
+    """
 
     capabilities: frozenset[CapabilityId] = frozenset()
     preferred_capabilities: frozenset[CapabilityId] = frozenset()
@@ -89,6 +97,7 @@ class LLMRequirements(Contract):
     modalities: Modalities = Field(default_factory=Modalities)
     minimum_context_window: TokenCapacity | None = None
     tokens: TokenEstimate | None = None
+    required_concurrency: Concurrency | None = None
     benchmark: Identifier | None = None
     data_classification: Identifier | None = None
 
@@ -105,6 +114,20 @@ class UnknownContextPolicy(StrEnum):
 
     REJECT = "reject"
     ALLOW = "allow"
+
+
+class FreshnessPolicy(Contract):
+    """Maximum evidence ages; ``None`` sets no age limit for that kind of evidence.
+
+    Evidence is fresh when ``evaluated_at - observed_at`` is at most the configured age.
+    Observations later than ``evaluated_at + max_future_skew`` are future-dated and never
+    used. Stale and future-dated evidence is reported but treated as missing.
+    """
+
+    max_availability_age: PositiveDuration | None = None
+    max_performance_age: PositiveDuration | None = None
+    max_benchmark_age: PositiveDuration | None = None
+    max_future_skew: NonNegativeDuration = timedelta(0)
 
 
 class SelectionConstraints(Contract):
@@ -125,6 +148,7 @@ class SelectionConstraints(Contract):
     metric_sources: frozenset[EvidenceSource] = frozenset(
         {EvidenceSource.MEASURED, EvidenceSource.ESTIMATED, EvidenceSource.DECLARED}
     )
+    freshness: FreshnessPolicy = Field(default_factory=FreshnessPolicy)
 
 
 class RejectionCode(StrEnum):
@@ -135,6 +159,8 @@ class RejectionCode(StrEnum):
     MODALITY = "incompatible_modality"
     UNAVAILABLE = "unavailable"
     UNKNOWN_METRIC = "unknown_metric"
+    STALE_EVIDENCE = "stale_evidence"
+    FUTURE_EVIDENCE = "future_evidence"
     METRIC_LIMIT = "metric_limit"
     CURRENCY = "currency_mismatch"
     GOVERNANCE = "governance_constraint"
@@ -211,6 +237,42 @@ class CapabilityMatch(Contract):
     matched: bool
 
 
+class FreshnessStatus(StrEnum):
+    """Whether an evaluation input rests on current evidence."""
+
+    FRESH = "fresh"
+    STALE = "stale"
+    FUTURE = "future"
+    MISSING = "missing"
+
+
+class EvidenceFreshness(Contract):
+    """Freshness of the observation behind one input, or of the newest one rejected as unusable."""
+
+    field: str
+    status: FreshnessStatus
+    observed_at: UtcDatetime | None
+    age: timedelta | None
+    max_age: timedelta | None
+
+
+class ConcurrencySource(StrEnum):
+    """Where a deployment's concurrency capacity came from."""
+
+    DEPLOYMENT_LIMIT = "deployment_limit"
+    PERFORMANCE_EVIDENCE = "performance_evidence"
+    UNKNOWN = "unknown"
+
+
+class ConcurrencyCheck(Contract):
+    """Requested concurrency compared with the deployment's known capacity."""
+
+    required: int
+    capacity: int | None
+    source: ConcurrencySource
+    status: CheckStatus
+
+
 class DecisionEvidence(Contract):
     """Serializable evaluation inputs and provenance; excludes custom metadata."""
 
@@ -226,8 +288,10 @@ class DecisionEvidence(Contract):
     context_window: int | None
     requested_output_tokens: int | None
     max_output_tokens: int | None
+    concurrency: ConcurrencyCheck | None
     benchmark: BenchmarkEvidence | None
     performance: tuple[PerformanceEvidence, ...]
+    freshness: tuple[EvidenceFreshness, ...]
 
 
 class PolicyRequest(Contract):
@@ -249,13 +313,18 @@ class CustomPolicy(Contract):
 
 
 class EvaluationOptions(Contract):
-    """Shared task, filters, requirements, and policy for candidate eligibility."""
+    """Shared task, filters, requirements, and policy for candidate eligibility.
+
+    ``evaluated_at`` is the time evidence freshness is judged against; when omitted, each
+    operation uses the current UTC time once for all of its candidates.
+    """
 
     task: Identifier | None = None
     filters: ModelFilter = Field(default_factory=ModelFilter)
     requirements: LLMRequirements = Field(default_factory=LLMRequirements)
     constraints: SelectionConstraints = Field(default_factory=SelectionConstraints)
     custom_policy: CustomPolicy | None = None
+    evaluated_at: UtcDatetime | None = None
 
     @model_validator(mode="after")
     def scoped_benchmark(self) -> Self:
@@ -281,6 +350,7 @@ class ModelEvaluationResult(Contract):
     """Eligibility, applied checks, and evidence for one exact deployment."""
 
     key: ModelKey
+    evaluated_at: UtcDatetime
     evidence: DecisionEvidence
     checks: tuple[ConstraintCheck, ...]
     rejections: tuple[RejectionReason, ...]
@@ -394,4 +464,5 @@ class ModelSelectionResult(Contract):
     requirements: LLMRequirements
     constraints: SelectionConstraints
     filters: ModelFilter
+    evaluated_at: UtcDatetime
     explanation: str

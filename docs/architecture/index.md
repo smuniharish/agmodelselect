@@ -7,7 +7,12 @@ with a serializable `LLMProfile`, or reads the two properties of `SelectableLLM`
 registry publishes consistent snapshots of profile, reference, and evidence history. Selection reads
 one snapshot and does not hold a lock while running a custom rule.
 
-The evaluator checks hard constraints and resolves comparable evidence. The ranker only sees
+Evidence history is bounded per deployment (`RegistrySettings.max_evidence_records`) and ordered
+by observation time. Each operation reads the clock once, so every candidate's evidence freshness
+is judged at the same `evaluated_at`.
+
+The evaluator checks hard constraints, including freshness and requested concurrency, and resolves
+comparable evidence. The ranker only sees
 eligible deployments and normalizes the known ranking inputs. This keeps a cheap or capable model
 from scoring its way past a hard limit. Model references appear only in the registry and in
 non-serialized response fields. The decision explains the evaluated state, not the current health

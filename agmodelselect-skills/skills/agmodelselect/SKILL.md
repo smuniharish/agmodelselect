@@ -9,13 +9,17 @@ metadata:
 
 1. Use `AGModelSelect()` and `ModelRegistrationRequest(profile=..., model=...)`. Keep the application's
    original object. Give each deployment an exact `model_id`, `version`, and `deployment`.
-2. Set `LLMRequirements` capabilities, modalities, token estimates, and task benchmark. Use
-   `SelectionConstraints` for limits that cannot be traded off. Never guess a price, capability,
-   or benchmark result.
+2. Set `LLMRequirements` capabilities, modalities, token estimates, task benchmark, and
+   `required_concurrency`. Use `SelectionConstraints` for limits that cannot be traded off,
+   including `FreshnessPolicy` maximum evidence ages. Never guess a price, capability, capacity,
+   or benchmark result. Unknown, stale, or future-dated evidence never satisfies a hard limit.
 3. Use `discover` to find eligible deployments, `evaluate` for one deployment, or `select` for ranked
    candidates and explanations. Handle `selected is None` explicitly.
 4. Hand `decision.selected.model` back to the application. Do not instruct AGModelSelect to invoke it.
 5. Append external observations using `record_evidence` or `refresh`; raw observations do not
-   become ranking aggregates automatically.
+   become ranking aggregates automatically. History is bounded by
+   `RegistrySettings.max_evidence_records`, so keep raw telemetry in an observability system.
+   Use `EvidenceAdmissionPolicy` to admit only trusted evidence, and pass `expected_revision`
+   on updates that must not overwrite a concurrent change.
 
 See the [user guide](https://agmodelselect.readthedocs.io/en/latest/guide/) for request contracts.

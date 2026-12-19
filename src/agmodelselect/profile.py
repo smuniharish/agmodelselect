@@ -7,7 +7,16 @@ from typing import Self
 
 from pydantic import Field, model_validator
 
-from ._types import CapabilityId, Contract, Currency, Identifier, Metadata, Name, TokenCapacity
+from ._types import (
+    CapabilityId,
+    Concurrency,
+    Contract,
+    Currency,
+    Identifier,
+    Metadata,
+    Name,
+    TokenCapacity,
+)
 from .evidence import AvailabilityStatus, Money, PerformanceEvidence
 
 
@@ -98,12 +107,16 @@ class DeploymentKind(StrEnum):
 
 
 class DeploymentLimits(Contract):
-    """Declared governance attributes and deployment limits."""
+    """Declared governance attributes and deployment limits.
+
+    ``max_concurrency`` is the configured number of concurrent requests the deployment
+    accepts. When set, it takes precedence over ``concurrency_limit`` performance evidence.
+    """
 
     location: Identifier | None = None
     deployment_kind: DeploymentKind | None = None
     allowed_data_classifications: frozenset[Identifier] = frozenset()
-    max_concurrency: TokenCapacity | None = None
+    max_concurrency: Concurrency | None = None
 
 
 class LLMProfile(Contract):

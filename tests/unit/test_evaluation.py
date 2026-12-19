@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -12,10 +12,14 @@ from agmodelselect import (
     Capability,
     CapabilitySupport,
     CheckStatus,
+    ConcurrencyCheck,
+    ConcurrencySource,
     CostStatus,
     CustomPolicy,
     DeploymentKind,
     DeploymentLimits,
+    EvidenceSource,
+    FreshnessPolicy,
     LLMProfile,
     LLMRequirements,
     Metric,
@@ -24,8 +28,12 @@ from agmodelselect import (
     ModelEvaluationRequest,
     ModelFilter,
     ModelRegistrationRequest,
+    ModelSelectionRequest,
+    PerformanceEvidence,
+    PerformanceMetric,
     PricingProfile,
     PricingUnit,
+    RecordEvidenceRequest,
     RejectionCode,
     SelectionConstraints,
     TokenEstimate,
@@ -287,3 +295,118 @@ def test_governance_checks_and_explicit_custom_policy(runtime):
     invalid = CustomPolicy.model_validate({"id": "invalid", "check": lambda _: "invalid"})
     with pytest.raises(AGModelSelectError, match="must return a boolean"):
         runtime.evaluate(ModelEvaluationRequest(key=profile.key, custom_policy=invalid))
+
+
+def _concurrency_request(key, required, **constraints):
+    return ModelEvaluationRequest(
+        key=key,
+        requirements=LLMRequirements(required_concurrency=required),
+        constraints=SelectionConstraints(**constraints),
+        evaluated_at=datetime(2026, 1, 2, tzinfo=UTC),
+    )
+
+
+def _capacity(value, source="measured", observed_at=datetime(2026, 1, 1, tzinfo=UTC)):
+    return PerformanceEvidence(
+        metric=PerformanceMetric.CONCURRENCY_LIMIT,
+        value=value,
+        source=source,
+        observed_at=observed_at,
+        reference="capacity-plan",
+    )
+
+
+@pytest.mark.parametrize(
+    ("capacity", "required", "status", "code"),
+    [
+        (10, 4, CheckStatus.PASSED, None),
+        (4, 4, CheckStatus.PASSED, None),
+        (3, 4, CheckStatus.REJECTED, RejectionCode.METRIC_LIMIT),
+        (None, 4, CheckStatus.REJECTED, RejectionCode.UNKNOWN_METRIC),
+    ],
+)
+def test_required_concurrency_against_deployment_capacity(
+    runtime, capacity, required, status, code
+):
+    profile = LLMProfile(
+        model_id="llm", name="LLM", limits=DeploymentLimits(max_concurrency=capacity)
+    )
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    result = runtime.evaluate(_concurrency_request(profile.key, required))
+    check = result.evidence.concurrency
+    assert check == ConcurrencyCheck(
+        required=required,
+        capacity=capacity,
+        source=ConcurrencySource.UNKNOWN
+        if capacity is None
+        else ConcurrencySource.DEPLOYMENT_LIMIT,
+        status=status,
+    )
+    assert result.eligible is (code is None)
+    assert [(item.code, item.field) for item in result.rejections] == (
+        [] if code is None else [(code, "required_concurrency")]
+    )
+    assert runtime.evaluate(ModelEvaluationRequest(key=profile.key)).evidence.concurrency is None
+
+
+def test_concurrency_from_admitted_evidence_and_deployment_precedence(runtime):
+    evidence_only = LLMProfile(model_id="evidence", name="Evidence")
+    limited = LLMProfile(
+        model_id="limited",
+        name="Limited",
+        limits=DeploymentLimits(max_concurrency=2),
+        performance=(_capacity(100),),
+    )
+    for profile in evidence_only, limited:
+        runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    runtime.record_evidence(RecordEvidenceRequest(key=evidence_only.key, evidence=_capacity(8)))
+
+    derived = runtime.evaluate(_concurrency_request(evidence_only.key, 8))
+    assert derived.eligible
+    assert derived.evidence.concurrency is not None
+    assert derived.evidence.concurrency.source == ConcurrencySource.PERFORMANCE_EVIDENCE
+    assert derived.evidence.concurrency.capacity == 8
+    assert not runtime.evaluate(_concurrency_request(evidence_only.key, 9)).eligible
+
+    excluded = runtime.evaluate(
+        _concurrency_request(evidence_only.key, 1, metric_sources={EvidenceSource.DECLARED})
+    )
+    assert excluded.rejections[0].code == RejectionCode.UNKNOWN_METRIC
+    stale = runtime.evaluate(
+        _concurrency_request(
+            evidence_only.key, 1, freshness=FreshnessPolicy(max_performance_age=timedelta(hours=1))
+        )
+    )
+    assert stale.evidence.concurrency is not None
+    assert stale.evidence.concurrency.source == ConcurrencySource.UNKNOWN
+    assert [(item.code, item.field) for item in stale.rejections] == [
+        (RejectionCode.STALE_EVIDENCE, "required_concurrency")
+    ]
+
+    overridden = runtime.evaluate(_concurrency_request(limited.key, 4))
+    assert overridden.evidence.concurrency is not None
+    assert overridden.evidence.concurrency.source == ConcurrencySource.DEPLOYMENT_LIMIT
+    assert overridden.evidence.concurrency.capacity == 2
+    assert overridden.rejections[0].code == RejectionCode.METRIC_LIMIT
+
+
+def test_discovery_and_selection_respect_concurrency_deterministically(runtime):
+    for model_id, capacity in (("small", 2), ("large", 8), ("unknown", None), ("exact", 4)):
+        profile = LLMProfile(
+            model_id=model_id, name=model_id, limits=DeploymentLimits(max_concurrency=capacity)
+        )
+        runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    requirements = LLMRequirements(required_concurrency=4)
+    found = runtime.discover(ModelDiscoveryRequest(requirements=requirements))
+    assert [item.key.id for item in found.matches] == ["exact", "large"]
+    request = ModelSelectionRequest(
+        requirements=requirements, evaluated_at=datetime(2026, 1, 2, tzinfo=UTC)
+    )
+    decision = runtime.select(request)
+    assert decision.selected is not None
+    assert decision.selected.key.id == "exact"
+    assert {row.key.id: row.rejections[0].code for row in decision.rejected} == {
+        "small": RejectionCode.METRIC_LIMIT,
+        "unknown": RejectionCode.UNKNOWN_METRIC,
+    }
+    assert runtime.select(request).model_dump_json() == decision.model_dump_json()

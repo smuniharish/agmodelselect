@@ -11,7 +11,7 @@ from .contracts import (
     ModelSelectionResult,
 )
 from .discovery import _matching
-from .evaluation import _evaluate
+from .evaluation import _evaluate, _evaluation_time
 from .operations import (
     EvidenceReceipt,
     ModelGetRequest,
@@ -23,6 +23,7 @@ from .operations import (
     RecordEvidenceRequest,
     RefreshRequest,
     RegisteredModel,
+    RegistrySettings,
 )
 from .registry import _ModelRegistry
 from .selection import _select
@@ -31,8 +32,8 @@ from .selection import _select
 class AGModelSelect:
     """Select from existing LLM deployments without invoking them."""
 
-    def __init__(self) -> None:
-        self._registry = _ModelRegistry()
+    def __init__(self, settings: RegistrySettings | None = None) -> None:
+        self._registry = _ModelRegistry(settings or RegistrySettings())
 
     def register(self, request: ModelRegistrationRequest) -> RegisteredModel:
         """Register a model profile and its process-local reference."""
@@ -44,7 +45,7 @@ class AGModelSelect:
 
     def unregister(self, request: ModelUnregistrationRequest) -> ModelRecord:
         """Remove a deployment and its history, releasing the registry reference."""
-        return self._registry.unregister(request.key)
+        return self._registry.unregister(request)
 
     def get(self, request: ModelGetRequest) -> ModelGetResult:
         """Retrieve an exact deployment, its model reference, and its evidence history."""
@@ -63,10 +64,11 @@ class AGModelSelect:
 
     def discover(self, request: ModelDiscoveryRequest) -> ModelDiscoveryResult:
         """Find eligible deployments without ranking them."""
+        now = _evaluation_time(request)
         matches = [
             result
             for entry in _matching(self._registry.snapshot(), request.filters)
-            if (result := _evaluate(entry, request)).eligible
+            if (result := _evaluate(entry, request, now)).eligible
         ]
         return ModelDiscoveryResult(
             matches=tuple(matches[request.offset : request.offset + request.limit]),
@@ -75,18 +77,18 @@ class AGModelSelect:
 
     def evaluate(self, request: ModelEvaluationRequest) -> ModelEvaluationResult:
         """Evaluate one deployment; return eligibility, checks, and evidence."""
-        return _evaluate(self._registry.lookup(request.key), request)
+        return _evaluate(self._registry.lookup(request.key), request, _evaluation_time(request))
 
     def select(self, request: ModelSelectionRequest) -> ModelSelectionResult:
         """Rank eligible deployments and return the original model references."""
         return _select(self._registry.snapshot(), request)
 
     def record_evidence(self, request: RecordEvidenceRequest) -> EvidenceReceipt:
-        """Append one externally supplied observation."""
+        """Add one externally supplied observation to the bounded history."""
         return self._registry.append(request.key, (request.evidence,))
 
     def refresh(self, request: RefreshRequest) -> EvidenceReceipt:
-        """Append a batch of external evidence for one deployment, without external calls."""
+        """Atomically add a batch of external evidence for one deployment; never fetches."""
         return self._registry.append(request.key, request.evidence)
 
 

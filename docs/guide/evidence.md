@@ -2,8 +2,42 @@
 
 The application collects observations, then sends one `RecordEvidenceRequest` or a batch in
 `RefreshRequest`. A refresh is an atomic append for one exact key, not a fetch or background task.
-Every record includes a timezone-aware timestamp and a reference naming its source. Use `get` to
-retrieve the append history. The runtime does not deduplicate automatically.
+Every record includes a timezone-aware `observed_at` timestamp, normalized to UTC (naive timestamps
+are rejected), and a reference naming its source. Use `get` to retrieve the history, ordered by
+observation time with ties in ingestion order. The runtime does not deduplicate automatically.
+
+## Retention
+
+History is bounded per deployment by `RegistrySettings.max_evidence_records` (default 1,000).
+When a batch would exceed the limit, the oldest observations are evicted, so a record that is
+older than everything retained is dropped immediately. The receipt reports `appended`, `evicted`,
+and `total`. A batch is validated completely before it is stored, so it is applied entirely or
+not at all.
+
+```python
+runtime = AGModelSelect(RegistrySettings(max_evidence_records=200))
+```
+
+Retained evidence exists to support selection decisions. Keep high-volume raw telemetry in an
+external observability system and submit summarized aggregates.
+
+## Admission
+
+To decide which observations may influence selection, configure an admission policy. It runs
+once per batch, after validation and before storage, and receives detached copies:
+
+```python
+def trusted(request: EvidenceAdmissionRequest) -> bool:
+    return all(item.reference in {"prod-metrics", "eval-lab"} for item in request.evidence)
+
+
+runtime = AGModelSelect(
+    RegistrySettings(evidence_admission=EvidenceAdmissionPolicy(id="trusted", check=trusted))
+)
+```
+
+Returning `False` rejects the whole batch with `admission_denied`. Keep the policy trusted and
+side-effect-free.
 
 | Record | Purpose |
 | --- | --- |
@@ -28,3 +62,32 @@ Use `metric_sources` to require more trusted performance or benchmark evidence.
 Availability uses the latest supplied status, falling back to the profile declaration
 (unknown by default). No probe invokes an LLM. Applications must submit fresh observations as
 needed. See [extension](extending.md) for optional downstream integrations.
+
+## Freshness
+
+`SelectionConstraints(freshness=FreshnessPolicy(...))` sets independent maximum ages for
+availability, performance, and benchmark evidence. A field left as `None` has no age limit. That
+is the default, so evidence of any age stays usable unless the application opts in. Ages are
+measured from `evaluated_at` on the request, or from the current UTC time, read once per
+operation so every candidate sees the same clock. Pass `evaluated_at` for reproducible decisions.
+
+| Status | Meaning |
+| --- | --- |
+| `fresh` | `observed_at` is no later than `evaluated_at + max_future_skew`, and its age is at most the maximum age (inclusive) |
+| `stale` | Older than the maximum age |
+| `future` | Later than `evaluated_at + max_future_skew` (default skew: zero); applies even without an age limit |
+| `missing` | No observation for that input |
+
+Only fresh evidence competes by the usual source and recency rules, so a stale record can never
+override a fresher one. Stale and future-dated observations remain in history but are treated as
+missing, never as zero:
+
+- A stale availability observation makes availability `unknown`. With `require_available`, it is
+  rejected with `stale_evidence`. Future-dated evidence is rejected with `future_evidence`.
+- With a maximum availability age set, an undated profile declaration of available or degraded
+  also counts as unknown. A declared `unavailable` status still excludes the deployment.
+- Stale or future performance and benchmark values become unknown metrics. Hard limits reject
+  them with `stale_evidence` or `future_evidence`. Soft ranking follows `missing_metrics`.
+
+Each `DecisionEvidence.freshness` entry reports the field, status, observation time, age, and
+maximum age. The order is availability, then each performance metric, then the benchmark.

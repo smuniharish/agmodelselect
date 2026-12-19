@@ -1,20 +1,26 @@
 name: Feature request
-description: Suggest an idea or capability for AGModelSelect
+description: Suggest an improvement to model registration, evidence, evaluation, or selection
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the suggestion. AGModelSelect has deliberate scope
-        boundaries (see the README): it registers, selects, and explicitly
-        executes LLM-stack models. It is not an agent framework, a provider
-        SDK, a model gateway, or an observability backend.
+        Thanks for the suggestion. AGModelSelect is a framework-independent library that
+        registers LLM deployments, records evidence about them, and explains which
+        deployment is eligible and best ranked. The application then calls the selected
+        model itself.
+
+        Out of scope: model invocation, provider SDKs or adapters, retries, streaming,
+        fallback execution, a model gateway, a telemetry backend, and mandatory
+        databases or external services.
+
+        Please do not include credentials or private provider details.
 
   - type: textarea
     id: problem
     attributes:
-      label: What problem are you trying to solve?
-      description: Describe the use case or limitation you've run into.
+      label: What selection problem are you trying to solve?
+      description: Describe the deployment decision you could not express or explain.
     validations:
       required: true
 
@@ -23,9 +29,8 @@ body:
     attributes:
       label: Proposed solution
       description: >
-        What would you like to see added or changed? If you have an idea for
-        the API shape (new contract field, strategy, category, or
-        integration), sketch it here.
+        Sketch the contract change, for example a new `LLMProfile`, `LLMRequirements`,
+        `SelectionConstraints`, or evidence field, rejection code, or ranking strategy.
     validations:
       required: true
 
@@ -33,10 +38,10 @@ body:
     id: alternatives
     attributes:
       label: Alternatives considered
-      description: Any alternative approaches or workarounds you've tried.
+      description: Workarounds tried, such as a `CustomPolicy`, filters, or application-side logic.
 
   - type: textarea
     id: context
     attributes:
       label: Additional context
-      description: Links, references, or examples from other projects that motivate this request.
+      description: Links, references, or examples that motivate this request.

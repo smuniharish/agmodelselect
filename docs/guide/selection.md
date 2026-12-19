@@ -4,7 +4,9 @@
 
 Specify `SelectionConstraints` for hard rules: estimated cost, P95 latency, minimum benchmark
 quality, availability, allowed or denied model IDs, approved versions, allowed data classifications,
-location, and local or on-premises deployment. Set `LLMRequirements.data_classification` to check
+location, local or on-premises deployment, and evidence freshness (see
+[freshness](evidence.md#freshness)). `LLMRequirements.required_concurrency` adds a
+[capacity check](evaluation.md#concurrency). Set `LLMRequirements.data_classification` to check
 the requested classification against deployment permissions. Deny rules still apply if a model
 appears in an allowlist. Disabled and explicitly unavailable deployments never qualify; require
 confirmed availability to also exclude unknown and degraded deployments. Otherwise unknown
@@ -31,7 +33,8 @@ utility of 1. Lower cost and latency score higher. `last` ranks by known weight 
 weighted metric is unknown. A score of `None` means no scoring dimension was known. Ties use
 model ID, version, then deployment. None of these policies bypass a hard check.
 
-The result includes the applied strategy, weights, constraints, and custom policy ID, with each
+The result includes the applied strategy, weights, constraints, custom policy ID, and the
+`evaluated_at` time used for freshness, with each
 candidate's checks, rejections, evidence, and (for eligible candidates) ranking contributions.
 Alternatives explain why they ranked below the winner. The `selected` field can be null. If
 selected, `selected.model` is the exact reference registered by the application; serializing the

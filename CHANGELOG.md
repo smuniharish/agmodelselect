@@ -3,6 +3,33 @@
 All notable changes are listed here. The project follows
 [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+- Added `LLMRequirements.required_concurrency`. A deployment qualifies only when its known
+  capacity (`DeploymentLimits.max_concurrency`, otherwise fresh `concurrency_limit` evidence) meets
+  the request. Unknown capacity is rejected. `DecisionEvidence.concurrency` reports the check.
+- Added `FreshnessPolicy` (`SelectionConstraints.freshness`), with independent maximum ages for
+  availability, performance, and benchmark evidence plus a future-skew tolerance. There are no age
+  limits by default. Stale and future-dated evidence is treated as missing, reported in
+  `DecisionEvidence.freshness`, and rejected by hard limits with the new `stale_evidence` and
+  `future_evidence` codes.
+- Added `EvaluationOptions.evaluated_at` for deterministic freshness. Evaluation and selection
+  results now include `evaluated_at`. Evidence timestamps are normalized to UTC.
+- Added `RegistrySettings(max_evidence_records=1000)`, passed as `AGModelSelect(settings)`, which
+  bounds evidence history per deployment and evicts the oldest observations first.
+  `EvidenceReceipt` gained `evicted`.
+- Added `RegistrySettings.max_models` (default 10,000). Registration beyond it fails with
+  `limit_exceeded`.
+- Added `ModelRecord.revision`. `ModelUpdateRequest.expected_revision` and
+  `ModelUnregistrationRequest.expected_revision` enable compare-and-swap writes that fail with the
+  new `conflict` error code.
+- Added `EvidenceAdmissionPolicy` (`RegistrySettings.evidence_admission`), an application rule that
+  vets each evidence batch before storage. A denied batch raises the new `admission_denied` code.
+- Breaking: `get` returns evidence ordered by `observed_at`, not ingestion order. Evidence dated
+  after the evaluation time is no longer used, even without a freshness policy.
+- Rewrote the security documentation and issue templates for the selection-only architecture, and
+  removed unused documentation styles.
+
 ## 0.2.0.dev0
 
 - Breaking: AGModelSelect now selects LLM deployments only. Register an `LLMProfile` with the
