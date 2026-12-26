@@ -84,12 +84,5 @@ context sizing, [evidence ingestion](docs/guide/evidence.md) for application obs
 [outcome feedback](docs/guide/feedback.md) so later selections can rank by it. [Runnable examples](examples/README.md)
 use LangChain-like, Agno-like, CrewAI-like, and custom models without importing those frameworks.
 
-## 0.2 migration
-
-Replace descriptors with `LLMProfile`, pass the original model on registration, and call it in your
-application after selection. Migrate stored metadata and evidence externally, then re-register
-deployments. The old execution methods, provider bridges, and built-in persistence are not included.
-See the [changelog](CHANGELOG.md) for the full migration boundary.
-
 [Documentation](https://agmodelselect.readthedocs.io/) · [Agent Skills](agmodelselect-skills/README.md) ·
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

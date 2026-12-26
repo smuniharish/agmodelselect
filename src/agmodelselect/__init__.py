@@ -93,7 +93,7 @@ from .profile import (
     PricingUnit,
     SelectableLLM,
 )
-from .runtime import AGModelSelect, ModelRuntime
+from .runtime import AGModelSelect
 
 __all__ = [
     "AGModelSelect",
@@ -151,7 +151,6 @@ __all__ = [
     "ModelListResult",
     "ModelRecord",
     "ModelRegistrationRequest",
-    "ModelRuntime",
     "ModelSelectionRequest",
     "ModelSelectionResult",
     "ModelUnregistrationRequest",

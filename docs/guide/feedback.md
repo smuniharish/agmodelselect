@@ -95,7 +95,10 @@ runtime = AGModelSelect(RegistrySettings(feedback_manager=manager))
 ```
 
 `load_history` returns up to `limit_per_deployment` of each deployment's most recently reported
-outcomes, for the registered deployments or the `keys` you name.
+outcomes, for the registered deployments or the `keys` you name. Set `observed_after` to bound
+the observation window in the store query, so old outcomes do not use up the limit. Observation
+times are stored in Feedback Manager's own `observed_at` field, and record types are filtered by
+its `feedback_type` query, so other records under the same target are never read.
 
 ## Learning and retrieval
 

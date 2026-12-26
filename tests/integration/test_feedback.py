@@ -36,7 +36,7 @@ from agmodelselect import (
 
 NOW = datetime.now(UTC)
 CHAT = ModelKey(id="chat")
-LEGACY = ModelKey(id="legacy")
+STEADY = ModelKey(id="steady")
 
 
 def _run(coroutine):
@@ -45,7 +45,7 @@ def _run(coroutine):
 
 def _runtime(manager=None):
     runtime = AGModelSelect(RegistrySettings(feedback_manager=manager))
-    for key in (CHAT, LEGACY):
+    for key in (CHAT, STEADY):
         runtime.register(
             ModelRegistrationRequest(profile=LLMProfile(model_id=key.id, name=key.id), model=key)
         )
@@ -95,6 +95,7 @@ def test_selection_outcomes_round_trip_and_rank_future_selections():
         assert record == replay
         assert record.selected == CHAT
         stored = await _stored(manager, record.feedback_id)
+        assert stored.observed_at == NOW
         assert stored.payload["ranked"][0]["id"] == "chat"
         assert stored.payload["feedback_influenced"] is False
         for number in range(3):
@@ -112,18 +113,20 @@ def test_selection_outcomes_round_trip_and_rank_future_selections():
             assert failure.selection_id == record.selection_id
             event = await _stored(manager, failure.feedback_id)
             assert event.category == FeedbackCategory.FAILURE
+            assert event.observed_at == observed
+            assert "observed_at" not in event.payload
             assert event.payload["latency_ms"] == 900
             success = await runtime.report_outcome(
-                _report(LEGACY, quality=0.8, observed_at=observed, source="evaluator")
+                _report(STEADY, quality=0.8, observed_at=observed, source="evaluator")
             )
             event = await _stored(manager, success.feedback_id)
             assert (event.category, event.source) == (FeedbackCategory.COMPLETION, "evaluator")
-        await runtime.report_outcome(_report(LEGACY, task="code"))
+        await runtime.report_outcome(_report(STEADY, task="code"))
         return await runtime.load_history(FeedbackHistoryRequest(task="chat"))
 
     history = _run(scenario())
     assert len(history.observations) == 6
-    assert [item.key for item in history.observations] == [CHAT] * 3 + [LEGACY] * 3
+    assert [item.key for item in history.observations] == [CHAT] * 3 + [STEADY] * 3
     assert history.observations[0].observed_at < history.observations[2].observed_at
     assert history.invalid_records == 0
     result = runtime.select(
@@ -132,7 +135,7 @@ def test_selection_outcomes_round_trip_and_rank_future_selections():
         )
     )
     assert result.selected is not None
-    assert result.selected.model is LEGACY
+    assert result.selected.model is STEADY
     assert result.feedback_influenced
     assert result.selected.feedback is not None
     assert result.selected.feedback.status == HistoryStatus.USED
@@ -160,15 +163,22 @@ def test_cold_start_and_empty_selection_records():
     assert selected.feedback.status == HistoryStatus.NONE
 
 
-def test_history_can_be_limited_to_keys_and_recent_records():
+def test_history_can_be_limited_to_keys_recent_records_and_an_observation_window():
     runtime = _runtime()
 
     async def scenario():
         for number in range(3):
             await runtime.report_outcome(_report(observed_at=NOW - timedelta(minutes=number)))
-            await runtime.report_outcome(_report(LEGACY))
+            await runtime.report_outcome(_report(STEADY))
+        # Reported last but observed long ago, so the window excludes it before the limit applies.
+        await runtime.report_outcome(_report(observed_at=NOW - timedelta(days=1)))
         return await runtime.load_history(
-            FeedbackHistoryRequest(task="chat", keys=frozenset({CHAT}), limit_per_deployment=2)
+            FeedbackHistoryRequest(
+                task="chat",
+                keys=frozenset({CHAT}),
+                limit_per_deployment=2,
+                observed_after=NOW - timedelta(hours=1),
+            )
         )
 
     history = _run(scenario())
@@ -223,13 +233,16 @@ def test_retracted_expired_and_unreadable_records_are_not_evidence():
         await manager.expire(FeedbackIdRequest(feedback_id=expired.feedback_id))
         await _foreign(manager, target_id="chat///chat", feedback_type="other")
         await _foreign(manager, target_id="chat///chat", payload={"key": "nonsense"})
-        mismatch = _report(LEGACY).model_dump(mode="json", exclude={"idempotency_key"})
-        await _foreign(manager, target_id="chat///chat", payload=mismatch)
+        mismatch = _report(STEADY).model_dump(
+            mode="json", exclude={"idempotency_key", "observed_at"}
+        )
+        await _foreign(manager, target_id="chat///chat", payload=mismatch, observed_at=NOW)
         return kept, await runtime.load_history(FeedbackHistoryRequest(task="chat"))
 
     kept, history = _run(scenario())
     assert [item.feedback_id for item in history.observations] == [kept.feedback_id]
-    assert history.invalid_records == 3
+    # The query skips other feedback types; malformed and mismatched outcomes are counted.
+    assert history.invalid_records == 2
 
 
 def test_retraction_errors_are_explicit():

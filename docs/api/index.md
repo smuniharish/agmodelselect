@@ -1,7 +1,7 @@
 # API reference
 
 Each runtime operation takes exactly one request. The public types below are importable from
-`agmodelselect`. `ModelRuntime` is an alias for `AGModelSelect`.
+`agmodelselect`.
 
 ::: agmodelselect.runtime.AGModelSelect
 

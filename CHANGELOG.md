@@ -5,7 +5,7 @@ All notable changes are listed here. The project follows
 
 ## 0.2.0
 
-- Added outcome feedback through Feedback Manager (`feedback-manager>=0.4.0`), now a required
+- Added outcome feedback through Feedback Manager (`feedback-manager>=0.4.1`), now a required
   dependency. `record_selection` stores a decision, `report_outcome` stores how an execution went,
   `retract_outcome` withdraws a report, and `load_history` returns a `FeedbackHistory` snapshot for
   one task. Pass it as `ModelSelectionRequest.history` to add a confidence-weighted
@@ -19,6 +19,7 @@ All notable changes are listed here. The project follows
   evidence and decisions. The core never imports it.
 - Breaking: removed `FeedbackEvidence`, which was stored but never used. Report outcomes with
   `report_outcome` instead.
+- Breaking: removed the `ModelRuntime` alias. Use `AGModelSelect`.
 - Breaking: a profile that declares `unavailable` is now always excluded. Previously, fresh
   `available` evidence overrode it, and stale evidence turned it into `unknown`, which passed the
   default soft availability check. The rejection field is now `profile.availability`, which

@@ -90,6 +90,8 @@ class FeedbackHistoryRequest(Contract):
 
     ``limit_per_deployment`` keeps the latest reports, in the order Feedback Manager stored
     them; the snapshot then lists observations by deployment and observation time.
+    ``observed_after`` skips outcomes observed before it in the store query, so old records do
+    not use up the limit.
 
     ``keys`` selects deployments; when empty, every registered deployment is used. Outcomes
     for another task, and retracted, cancelled, or expired outcomes, are never loaded.
@@ -98,6 +100,7 @@ class FeedbackHistoryRequest(Contract):
     task: Identifier | None = None
     keys: Annotated[frozenset[ModelKey], Field(max_length=10_000)] = frozenset()
     limit_per_deployment: Annotated[int, Field(strict=True, ge=1, le=10_000)] = 1_000
+    observed_after: UtcDatetime | None = None
 
 
 def _target_id(key: ModelKey, task: str | None) -> str:
@@ -116,11 +119,13 @@ def _translated(error: FeedbackManagerError) -> AGModelSelectError:
 
 
 def _observation(event: FeedbackEvent) -> OutcomeObservation | None:
-    if event.feedback_type != _OUTCOME_TYPE:
-        return None
     try:
         item = OutcomeObservation.model_validate(
-            {**event.payload, "feedback_id": event.feedback_id}
+            {
+                **event.payload,
+                "feedback_id": event.feedback_id,
+                "observed_at": event.observed_or_created_at,
+            }
         )
     except ValidationError:
         return None
@@ -159,10 +164,10 @@ class _FeedbackLedger:
                     category=_SELECTION_CATEGORY,
                     feedback_type=_SELECTION_TYPE,
                     target=FeedbackTarget(type=_SELECTION_TARGET, id=str(request.selection_id)),
+                    observed_at=result.evaluated_at,
                     payload={
                         "task": result.task,
                         "strategy": result.strategy.value,
-                        "evaluated_at": result.evaluated_at.isoformat(),
                         "selected": selected.model_dump(mode="json") if selected else None,
                         "ranked": [item.key.model_dump(mode="json") for item in ranked],
                         "rejected": [item.key.model_dump(mode="json") for item in result.rejected],
@@ -195,7 +200,10 @@ class _FeedbackLedger:
                     target=FeedbackTarget(
                         type=_DEPLOYMENT_TARGET, id=_target_id(request.key, request.task)
                     ),
-                    payload=request.model_dump(mode="json", exclude={"idempotency_key"}),
+                    observed_at=request.observed_at,
+                    payload=request.model_dump(
+                        mode="json", exclude={"idempotency_key", "observed_at"}
+                    ),
                     idempotency_key=request.idempotency_key,
                 )
             ),
@@ -228,8 +236,10 @@ class _FeedbackLedger:
             for key in keys:
                 events = await self._manager.query(
                     FeedbackQuery(
+                        feedback_type=_OUTCOME_TYPE,
                         target_type=_DEPLOYMENT_TARGET,
                         target_id=_target_id(key, request.task),
+                        observed_after=request.observed_after,
                         newest_first=True,
                         limit=request.limit_per_deployment,
                     )

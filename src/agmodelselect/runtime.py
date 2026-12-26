@@ -126,6 +126,3 @@ class AGModelSelect:
         return await self._feedback.load_history(
             request, (entry.record.profile.key for entry in self._registry.snapshot())
         )
-
-
-ModelRuntime = AGModelSelect
