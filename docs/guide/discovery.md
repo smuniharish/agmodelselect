@@ -2,8 +2,8 @@
 
 `list(ModelListRequest(...))` inventories deployments; disabled entries can be listed.
 `discover(ModelDiscoveryRequest(...))` runs the same hard eligibility checks as selection and
-returns matches without ranking. Both paginate in exact-key order. `ModelFilter(groups=...)` matches
-any requested group; tags match all requested tags.
+returns matches without ranking. Both paginate in exact-key order. `ModelFilter(groups=...)` and
+`ModelFilter(providers=...)` match any requested value; tags match all requested tags.
 
 Use `LLMRequirements(capabilities=..., preferred_capabilities=...)` to distinguish hard
 requirements from ranking preferences. Capabilities are lowercase identifiers (`team.coding` works

@@ -170,17 +170,18 @@ def _benchmark(
     if identifier is None:
         return None, None
     policy = options.constraints.freshness
+    # A score for the requested task outranks a general one, then source strength and recency.
     return _current(
         f"benchmark.{identifier}",
         (
             item
-            for item in entry.history
+            for item in chain(entry.record.profile.benchmarks, entry.history)
             if isinstance(item, BenchmarkEvidence)
             and item.benchmark == identifier
-            and item.task == options.task
+            and (item.task is None or item.task == options.task)
             and item.source in options.constraints.metric_sources
         ),
-        lambda item: (_SOURCE_PRIORITY[item.source], item.observed_at),
+        lambda item: (item.task is not None, _SOURCE_PRIORITY[item.source], item.observed_at),
         policy.max_benchmark_age,
         now,
         policy.max_future_skew,
@@ -265,6 +266,46 @@ def _context_checks(entry: _Entry, options: EvaluationOptions, checks: _Checks) 
             )
 
 
+def _generation_checks(entry: _Entry, options: EvaluationOptions, checks: _Checks) -> None:
+    profile, requirements = entry.record.profile, options.requirements
+    settings, bounds = profile.generation, requirements.generation
+    if bounds.reasoning_effort is not None:
+        effort = settings.reasoning_effort
+        checks.check(
+            "generation.reasoning_effort",
+            effort is not None and bounds.reasoning_effort.contains(effort),
+            RejectionCode.UNKNOWN_METRIC if effort is None else RejectionCode.METRIC_LIMIT,
+        )
+    for name, limit, actual in (
+        (
+            "reasoning_budget_tokens",
+            bounds.reasoning_budget_tokens,
+            settings.reasoning_budget_tokens,
+        ),
+        ("temperature", bounds.temperature, settings.temperature),
+        ("top_p", bounds.top_p, settings.top_p),
+        ("top_k", bounds.top_k, settings.top_k),
+        ("frequency_penalty", bounds.frequency_penalty, settings.frequency_penalty),
+        ("presence_penalty", bounds.presence_penalty, settings.presence_penalty),
+    ):
+        if limit is not None:
+            checks.check(
+                f"generation.{name}",
+                actual is not None and limit.contains(actual),
+                RejectionCode.UNKNOWN_METRIC if actual is None else RejectionCode.METRIC_LIMIT,
+            )
+    if bounds.seed_required:
+        checks.check("generation.seed", settings.seed is not None, RejectionCode.UNKNOWN_METRIC)
+    cutoff = requirements.min_knowledge_cutoff
+    if cutoff is not None:
+        actual_cutoff = profile.knowledge_cutoff
+        checks.check(
+            "knowledge_cutoff",
+            actual_cutoff is not None and actual_cutoff >= cutoff,
+            RejectionCode.UNKNOWN_METRIC if actual_cutoff is None else RejectionCode.METRIC_LIMIT,
+        )
+
+
 def _governance_checks(entry: _Entry, options: EvaluationOptions, checks: _Checks) -> None:
     profile, limits = entry.record.profile, options.constraints
     deployment = profile.limits
@@ -340,6 +381,7 @@ def _evaluate(entry: _Entry, options: EvaluationOptions, now: datetime) -> Model
             "modalities", profile.modalities.covers(requirements.modalities), RejectionCode.MODALITY
         )
     _context_checks(entry, options, checks)
+    _generation_checks(entry, options, checks)
     performance, performance_freshness = _performance(entry, options, now)
     concurrency = _concurrency(
         entry,
@@ -410,6 +452,8 @@ def _evaluate(entry: _Entry, options: EvaluationOptions, now: datetime) -> Model
         context_window=profile.context_window,
         requested_output_tokens=tokens.output_tokens if tokens else None,
         max_output_tokens=profile.max_output_tokens,
+        generation=profile.generation,
+        knowledge_cutoff=profile.knowledge_cutoff,
         concurrency=concurrency,
         benchmark=benchmark.model_copy(update={"metadata": {}}) if benchmark is not None else None,
         performance=tuple(

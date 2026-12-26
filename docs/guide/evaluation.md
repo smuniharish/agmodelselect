@@ -16,6 +16,55 @@ independently checked against `max_output_tokens`. Cached input is still part of
 capacity is allowed. A required unknown bound rejects by default; `unknown_context="allow"`
 records `unknown_allowed` for that bound, but never overrides a known capacity violation.
 
+## Generation settings
+
+A registered object is usually already configured: an SDK client or framework model created with a
+reasoning effort, thinking budget, temperature, or sampling settings. Record that configuration in
+`LLMProfile.generation`, and register differently configured clients of the same model as separate
+deployments (`deployment="extract"`, `deployment="analyse"`). AGModelSelect never sends these
+settings; it uses them to pick the deployment whose configuration suits the task.
+
+| Setting | OpenAI | Anthropic | Gemini |
+| --- | --- | --- | --- |
+| `reasoning_effort` | `reasoning.effort` | `output_config.effort` | `thinking_level` |
+| `reasoning_budget_tokens` | | `thinking.budget_tokens` | `thinking_budget` |
+| `temperature` (0 to 2) | `temperature` | `temperature` (0 to 1) | `temperature` |
+| `top_p` (0 to 1) | `top_p` | `top_p` | `top_p` |
+| `top_k` | | `top_k` | `top_k` |
+| `frequency_penalty`, `presence_penalty` (-2 to 2) | Chat Completions | | `frequency_penalty`, `presence_penalty` |
+| `seed` | Chat Completions | | `seed` |
+
+`ReasoningEffort` is one ordered scale, `none` < `minimal` < `low` < `medium` < `high` < `xhigh`
+< `max`; each provider and model accepts its own subset. Leave a setting `None` when the client
+does not send it, including when the model does not accept it. Several current models reject
+explicit sampling settings, so an unset value is common and is reported as unknown, never as a
+default.
+
+Bound the settings a task needs with `LLMRequirements(generation=GenerationRequirements(...))`:
+
+```python
+from agmodelselect import EffortBounds, GenerationRequirements, LLMRequirements, ParameterBounds
+
+extraction = LLMRequirements(
+    generation=GenerationRequirements(
+        temperature=ParameterBounds(maximum=0.2),
+        seed_required=True,
+    )
+)
+analysis = LLMRequirements(
+    generation=GenerationRequirements(reasoning_effort=EffortBounds(minimum="high"))
+)
+```
+
+Bounds are inclusive. A configured value outside them is rejected with `metric_limit`, and an
+unset value with `unknown_metric`, both on the field `generation.<setting>`. `seed_required`
+keeps only deployments that send a fixed seed. `DecisionEvidence.generation` reports the
+configuration each decision used.
+
+`LLMRequirements(min_knowledge_cutoff=...)` works the same way for the profile's
+`knowledge_cutoff`: an earlier date is rejected with `metric_limit`, and a missing date with
+`unknown_metric`.
+
 ## Concurrency
 
 Set `LLMRequirements(required_concurrency=N)`, a positive integer, to require a deployment that

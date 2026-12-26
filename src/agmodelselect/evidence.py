@@ -80,11 +80,15 @@ class PerformanceEvidence(_Observation):
 
 
 class BenchmarkEvidence(_Observation):
-    """Score on a named task benchmark with a declared higher-is-better scale."""
+    """Score on a named benchmark with a declared higher-is-better scale.
+
+    Without ``task`` the score is general and applies to every task; with it, only to that
+    task, and it outranks general scores for the same benchmark.
+    """
 
     kind: Literal["benchmark"] = "benchmark"
     benchmark: Identifier
-    task: Identifier
+    task: Identifier | None = None
     score: Annotated[float, Field(ge=-(10**12), le=10**12)]
     scale_min: Annotated[float, Field(ge=-(10**12), le=10**12)] = 0
     scale_max: Annotated[float, Field(ge=-(10**12), le=10**12)] = 1

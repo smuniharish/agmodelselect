@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from agmodelselect import (
     Capability,
     CustomPolicy,
+    EffortBounds,
     FreshnessPolicy,
     LLMProfile,
     LLMRequirements,
@@ -14,6 +15,7 @@ from agmodelselect import (
     ModelRegistrationRequest,
     ModelSelectionRequest,
     ModelUpdateRequest,
+    ParameterBounds,
     PricingProfile,
     RegistrySettings,
     SelectableLLM,
@@ -64,7 +66,39 @@ def test_abc_requires_both_properties():
             LLMProfile,
             {"model_id": "llm", "name": "LLM", "metadata": {"items": [{"api_key": "redacted"}]}},
         ),
-        (LLMProfile, {"model_id": "llm", "name": "LLM", "provider": "not a core field"}),
+        (LLMProfile, {"model_id": "llm", "name": "LLM", "provider": "Open AI"}),
+        (LLMProfile, {"model_id": "llm", "name": "LLM", "description": "  "}),
+        (LLMProfile, {"model_id": "llm", "name": "LLM", "generation": {"temperature": 2.5}}),
+        (LLMProfile, {"model_id": "llm", "name": "LLM", "generation": {"top_p": 1.1}}),
+        (LLMProfile, {"model_id": "llm", "name": "LLM", "generation": {"top_k": 0}}),
+        (LLMProfile, {"model_id": "llm", "name": "LLM", "generation": {"presence_penalty": -3}}),
+        (LLMProfile, {"model_id": "llm", "name": "LLM", "generation": {"seed": 1.5}}),
+        (
+            LLMProfile,
+            {"model_id": "llm", "name": "LLM", "generation": {"reasoning_effort": "huge"}},
+        ),
+        (
+            LLMProfile,
+            {
+                "model_id": "llm",
+                "name": "LLM",
+                "version": "v1",
+                "benchmarks": [
+                    {
+                        "benchmark": "mmlu",
+                        "score": 0.8,
+                        "source": "declared",
+                        "observed_at": "2026-01-01T00:00:00Z",
+                        "reference": "card",
+                        "model_version": "v2",
+                    }
+                ],
+            },
+        ),
+        (ParameterBounds, {}),
+        (ParameterBounds, {"minimum": 1, "maximum": 0.5}),
+        (EffortBounds, {}),
+        (EffortBounds, {"minimum": "high", "maximum": "low"}),
         (Capability, {"id": "not a capability"}),
         (PricingProfile, {"currency": "US", "source": "rates", "effective_date": "2026-01-01"}),
         (
@@ -99,7 +133,6 @@ def test_abc_requires_both_properties():
         (ModelSelectionRequest, {"strategy": "weighted"}),
         (ModelSelectionRequest, {"strategy": "weighted", "weights": SoftPreferences()}),
         (ModelSelectionRequest, {"strategy": "capability_first"}),
-        (ModelSelectionRequest, {"requirements": LLMRequirements(benchmark="code")}),
         (ModelSelectionRequest, {"constraints": SelectionConstraints(min_quality=0.1)}),
     ],
 )

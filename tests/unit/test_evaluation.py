@@ -18,8 +18,11 @@ from agmodelselect import (
     CustomPolicy,
     DeploymentKind,
     DeploymentLimits,
+    EffortBounds,
     EvidenceSource,
     FreshnessPolicy,
+    GenerationRequirements,
+    GenerationSettings,
     LLMProfile,
     LLMRequirements,
     Metric,
@@ -29,6 +32,7 @@ from agmodelselect import (
     ModelFilter,
     ModelRegistrationRequest,
     ModelSelectionRequest,
+    ParameterBounds,
     PerformanceEvidence,
     PerformanceMetric,
     PricingProfile,
@@ -410,3 +414,124 @@ def test_discovery_and_selection_respect_concurrency_deterministically(runtime):
         "unknown": RejectionCode.UNKNOWN_METRIC,
     }
     assert runtime.select(request).model_dump_json() == decision.model_dump_json()
+
+
+_TUNED = {
+    "reasoning_effort": "high",
+    "reasoning_budget_tokens": 8_000,
+    "temperature": 0.2,
+    "top_p": 0.9,
+    "top_k": 40,
+    "frequency_penalty": 0.5,
+    "presence_penalty": -0.5,
+}
+
+
+@pytest.mark.parametrize(
+    ("bounds", "settings", "code"),
+    [
+        ({"reasoning_effort": EffortBounds(minimum="medium", maximum="xhigh")}, _TUNED, None),
+        ({"reasoning_effort": EffortBounds(minimum="xhigh")}, _TUNED, RejectionCode.METRIC_LIMIT),
+        ({"reasoning_effort": EffortBounds(maximum="low")}, _TUNED, RejectionCode.METRIC_LIMIT),
+        ({"reasoning_effort": EffortBounds(minimum="none")}, {}, RejectionCode.UNKNOWN_METRIC),
+        ({"temperature": ParameterBounds(maximum=0.2)}, _TUNED, None),
+        ({"temperature": ParameterBounds(maximum=0.1)}, _TUNED, RejectionCode.METRIC_LIMIT),
+        ({"temperature": ParameterBounds(minimum=0)}, {}, RejectionCode.UNKNOWN_METRIC),
+        ({"top_p": ParameterBounds(minimum=0.9, maximum=0.9)}, _TUNED, None),
+        ({"top_k": ParameterBounds(maximum=20)}, _TUNED, RejectionCode.METRIC_LIMIT),
+        ({"top_k": ParameterBounds(maximum=20)}, {}, RejectionCode.UNKNOWN_METRIC),
+        (
+            {"reasoning_budget_tokens": ParameterBounds(minimum=10_000)},
+            _TUNED,
+            RejectionCode.METRIC_LIMIT,
+        ),
+        ({"frequency_penalty": ParameterBounds(minimum=0, maximum=1)}, _TUNED, None),
+        ({"presence_penalty": ParameterBounds(minimum=0)}, _TUNED, RejectionCode.METRIC_LIMIT),
+        ({"seed_required": True}, _TUNED, RejectionCode.UNKNOWN_METRIC),
+        ({"seed_required": True}, _TUNED | {"seed": 7}, None),
+    ],
+)
+def test_generation_bounds_require_a_configured_value_within_range(runtime, bounds, settings, code):
+    profile = LLMProfile(model_id="llm", name="LLM", generation=GenerationSettings(**settings))
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    result = runtime.evaluate(
+        ModelEvaluationRequest(
+            key=profile.key,
+            requirements=LLMRequirements(generation=GenerationRequirements(**bounds)),
+        )
+    )
+    assert result.evidence.generation == profile.generation
+    name = "seed" if "seed_required" in bounds else next(iter(bounds))
+    assert result.checks[-1].field == f"generation.{name}"
+    assert [(item.code, item.field) for item in result.rejections] == (
+        [] if code is None else [(code, f"generation.{name}")]
+    )
+
+
+@pytest.mark.parametrize(
+    ("cutoff", "code"),
+    [
+        (date(2026, 6, 1), None),
+        (date(2025, 1, 1), RejectionCode.METRIC_LIMIT),
+        (None, RejectionCode.UNKNOWN_METRIC),
+    ],
+)
+def test_knowledge_cutoff_is_a_hard_minimum(runtime, cutoff, code):
+    profile = LLMProfile(model_id="llm", name="LLM", knowledge_cutoff=cutoff)
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    result = runtime.evaluate(
+        ModelEvaluationRequest(
+            key=profile.key,
+            requirements=LLMRequirements(min_knowledge_cutoff=date(2026, 1, 1)),
+        )
+    )
+    assert result.evidence.knowledge_cutoff == cutoff
+    assert [(item.code, item.field) for item in result.rejections] == (
+        [] if code is None else [(code, "knowledge_cutoff")]
+    )
+
+
+def test_generation_settings_route_tasks_to_the_right_configured_deployment(runtime):
+    precise, deep = object(), object()
+    for model, deployment, generation in (
+        (precise, "extract", GenerationSettings(reasoning_effort="low", temperature=0, seed=1)),
+        (deep, "analyse", GenerationSettings(reasoning_effort="xhigh")),
+    ):
+        runtime.register(
+            ModelRegistrationRequest(
+                profile=LLMProfile(
+                    model_id="gpt",
+                    name="GPT",
+                    provider="openai",
+                    deployment=deployment,
+                    description=f"Configured for {deployment}",
+                    generation=generation,
+                ),
+                model=model,
+            )
+        )
+    reproducible = GenerationRequirements(
+        temperature=ParameterBounds(maximum=0), seed_required=True
+    )
+    thorough = GenerationRequirements(reasoning_effort=EffortBounds(minimum="high"))
+    for bounds, expected in ((reproducible, precise), (thorough, deep)):
+        decision = runtime.select(
+            ModelSelectionRequest(requirements=LLMRequirements(generation=bounds))
+        )
+        assert decision.selected is not None
+        assert decision.selected.model is expected
+        assert len(decision.rejected) == 1
+
+
+def test_provider_filter_matches_any_requested_provider(runtime):
+    for model_id, provider in (("a", "openai"), ("b", "anthropic"), ("c", None)):
+        runtime.register(
+            ModelRegistrationRequest(
+                profile=LLMProfile(model_id=model_id, name=model_id, provider=provider),
+                model=object(),
+            )
+        )
+    found = runtime.discover(
+        ModelDiscoveryRequest(filters=ModelFilter(providers=frozenset({"openai", "anthropic"})))
+    )
+    assert [match.key.id for match in found.matches] == ["a", "b"]

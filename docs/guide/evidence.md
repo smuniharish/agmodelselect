@@ -41,16 +41,19 @@ side-effect-free.
 
 | Record | Purpose |
 | --- | --- |
-| `BenchmarkEvidence` | Named task benchmark, score/scale, source kind, optional version and sample size |
+| `BenchmarkEvidence` | Named benchmark, optional task scope, score/scale, source kind, optional version and sample size |
 | `PerformanceEvidence` | Mean/P50/P95 latency, TTFT, tokens/s, requests/s, or concurrency limit |
 | `AvailabilityEvidence` | Available, degraded, unavailable, or unknown as observed externally |
 | `TelemetryEvidence` | Actual cost/currency, token counts, latency, or TTFT for application calls |
 
-For quality, supply both `task` and `LLMRequirements(benchmark=...)`. Only matching records can
-contribute; linear normalization maps the explicitly supplied, higher-is-better scale to `[0, 1]`.
-Use different benchmark IDs for different benchmarks or incompatible revisions. The runtime
-never averages unrelated scores. It selects measured over estimated over declared, then the
-latest observation in that tier. Same-time ties use the last ingested record.
+For quality, set `LLMRequirements(benchmark=...)`. Benchmark scores come from the profile's
+`benchmarks` and from recorded evidence, and compete under the same rules. A score without a
+`task` is general and applies to every task; a score with a `task` applies only to that task and
+outranks general scores for it. Scores for another task are ignored. Linear normalization maps
+the explicitly supplied, higher-is-better scale to `[0, 1]`. Use different benchmark IDs for
+different benchmarks or incompatible revisions. The runtime never averages unrelated scores.
+After scope, it selects measured over estimated over declared, then the latest observation in that
+tier. Same-time ties use the last ingested record, with recorded evidence after profile scores.
 
 Performance evidence is resolved separately by metric. Known matching task data beats known
 unscoped data, then source strength and time decide. Unknown entries cannot displace known

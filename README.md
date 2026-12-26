@@ -56,6 +56,10 @@ How AGModelSelect addresses each one:
   `SelectableLLM` base class. Selection returns the very same object, never a wrapper.
 - **Eligibility before ranking.** Hard constraints decide who qualifies; quality, cost, latency
   and history only order the qualified. Nothing learned can make an excluded model eligible.
+- **Configuration-aware.** Profiles record the provider, description, knowledge cutoff, declared
+  benchmarks, and the generation settings each client sends: reasoning effort, thinking budget,
+  temperature, top-p, top-k, penalties, and seed. A reproducible extraction task and a deep
+  analysis task land on differently configured deployments.
 - **Explainable and deterministic.** Each result lists ranked candidates with score
   contributions, rejected candidates with reasons, and what was unknown. The same request and
   evidence always give the same answer.

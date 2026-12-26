@@ -3,9 +3,9 @@
 from abc import ABC, abstractmethod
 from datetime import date
 from enum import StrEnum
-from typing import Self
+from typing import Annotated, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, StringConstraints, model_validator
 
 from ._types import (
     CapabilityId,
@@ -16,8 +16,10 @@ from ._types import (
     Metadata,
     Name,
     TokenCapacity,
+    TokenCount,
+    UnitInterval,
 )
-from .evidence import AvailabilityStatus, Money, PerformanceEvidence
+from .evidence import AvailabilityStatus, BenchmarkEvidence, Money, PerformanceEvidence
 
 
 class ModelKey(Contract):
@@ -119,19 +121,82 @@ class DeploymentLimits(Contract):
     max_concurrency: Concurrency | None = None
 
 
+class ReasoningEffort(StrEnum):
+    """Ordered reasoning budget, from no reasoning to the maximum.
+
+    Covers OpenAI ``reasoning.effort``, Anthropic ``effort`` and Gemini ``thinking_level``;
+    each provider and model accepts its own subset.
+    """
+
+    NONE = "none"
+    MINIMAL = "minimal"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
+
+    @property
+    def level(self) -> int:
+        """Position on the scale, from ``none`` (0) to ``max`` (6)."""
+        return _EFFORT_LEVELS[self]
+
+
+_EFFORT_LEVELS = {effort: level for level, effort in enumerate(ReasoningEffort)}
+
+Temperature = Annotated[float, Field(ge=0, le=2, allow_inf_nan=False)]
+Penalty = Annotated[float, Field(ge=-2, le=2, allow_inf_nan=False)]
+TopK = Annotated[int, Field(strict=True, ge=1, le=1_000_000)]
+Seed = Annotated[int, Field(strict=True, ge=-(2**63), le=2**63 - 1)]
+
+
+class GenerationSettings(Contract):
+    """Generation settings the registered deployment is configured to send.
+
+    AGModelSelect never applies them; it uses them to decide which deployment suits a task.
+    ``None`` means the deployment does not set the parameter, either because the provider uses
+    its own default or because the model does not accept it. ``reasoning_budget_tokens`` is the
+    thinking budget (Anthropic ``budget_tokens``, Gemini ``thinking_budget``).
+    """
+
+    reasoning_effort: ReasoningEffort | None = None
+    reasoning_budget_tokens: TokenCount | None = None
+    temperature: Temperature | None = None
+    top_p: UnitInterval | None = None
+    top_k: TopK | None = None
+    frequency_penalty: Penalty | None = None
+    presence_penalty: Penalty | None = None
+    seed: Seed | None = None
+
+
+Description = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4096)
+]
+
+
 class LLMProfile(Contract):
-    """Normalized deployment metadata; never contains a live model object."""
+    """Normalized deployment metadata; never contains a live model object.
+
+    ``performance`` and ``benchmarks`` are declared evidence that ships with the profile; they
+    compete with recorded evidence under the same freshness and source rules. A benchmark's
+    ``model_version`` must match ``version`` when set.
+    """
 
     model_id: Identifier
     name: Name
     version: Identifier | None = None
     deployment: Identifier | None = None
+    provider: Identifier | None = None
+    description: Description | None = None
+    knowledge_cutoff: date | None = None
     capabilities: tuple[Capability, ...] = ()
     context_window: TokenCapacity | None = None
     max_output_tokens: TokenCapacity | None = None
     modalities: Modalities = Field(default_factory=Modalities)
+    generation: GenerationSettings = Field(default_factory=GenerationSettings)
     pricing: PricingProfile | None = None
     performance: tuple[PerformanceEvidence, ...] = ()
+    benchmarks: tuple[BenchmarkEvidence, ...] = ()
     availability: AvailabilityStatus = AvailabilityStatus.UNKNOWN
     limits: DeploymentLimits = Field(default_factory=DeploymentLimits)
     metadata: Metadata = Field(default_factory=dict, repr=False)
@@ -145,9 +210,14 @@ class LLMProfile(Contract):
 
     @model_validator(mode="after")
     def consistent_profile(self) -> Self:
-        """Reject duplicate capabilities and inconsistent token limits."""
+        """Reject duplicate capabilities, inconsistent token limits and foreign benchmarks."""
         if len({cap.id for cap in self.capabilities}) != len(self.capabilities):
             raise ValueError("capability IDs must be unique")
+        if any(
+            item.model_version is not None and item.model_version != self.version
+            for item in self.benchmarks
+        ):
+            raise ValueError("benchmark model version must match the profile version")
         if (
             self.context_window is not None
             and self.max_output_tokens is not None

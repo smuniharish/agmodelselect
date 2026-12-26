@@ -32,14 +32,24 @@ from .evidence import (
 )
 from .history import FeedbackSummary, HistoricalFeedback
 from .operations import ModelRecord
-from .profile import CapabilitySupport, Lifecycle, LLMProfile, Modalities, ModelKey, PricingUnit
+from .profile import (
+    CapabilitySupport,
+    GenerationSettings,
+    Lifecycle,
+    LLMProfile,
+    Modalities,
+    ModelKey,
+    PricingUnit,
+    ReasoningEffort,
+)
 
 
 class ModelFilter(Contract):
-    """Registry filters; groups match any requested group, tags match all."""
+    """Registry filters; groups and providers match any requested value, tags match all."""
 
     groups: frozenset[Identifier] = frozenset()
     tags: frozenset[Identifier] = frozenset()
+    providers: frozenset[Identifier] = frozenset()
     lifecycles: frozenset[Lifecycle] = frozenset()
 
 
@@ -85,11 +95,79 @@ class TokenEstimate(Contract):
         )
 
 
+class ParameterBounds(Contract):
+    """Inclusive bounds on a numeric generation setting; at least one bound is required."""
+
+    minimum: Annotated[float, Field(allow_inf_nan=False)] | None = None
+    maximum: Annotated[float, Field(allow_inf_nan=False)] | None = None
+
+    @model_validator(mode="after")
+    def ordered(self) -> Self:
+        """Require a bound and a nonempty interval."""
+        if self.minimum is None and self.maximum is None:
+            raise ValueError("set a minimum, a maximum, or both")
+        if self.minimum is not None and self.maximum is not None and self.minimum > self.maximum:
+            raise ValueError("minimum cannot exceed maximum")
+        return self
+
+    def contains(self, value: float) -> bool:
+        """Return whether ``value`` lies within the bounds."""
+        return (self.minimum is None or value >= self.minimum) and (
+            self.maximum is None or value <= self.maximum
+        )
+
+
+class EffortBounds(Contract):
+    """Inclusive range on the ordered reasoning effort scale."""
+
+    minimum: ReasoningEffort | None = None
+    maximum: ReasoningEffort | None = None
+
+    @model_validator(mode="after")
+    def ordered(self) -> Self:
+        """Require a bound and a nonempty range."""
+        if self.minimum is None and self.maximum is None:
+            raise ValueError("set a minimum, a maximum, or both")
+        if (
+            self.minimum is not None
+            and self.maximum is not None
+            and self.minimum.level > self.maximum.level
+        ):
+            raise ValueError("minimum effort cannot exceed maximum effort")
+        return self
+
+    def contains(self, value: ReasoningEffort) -> bool:
+        """Return whether ``value`` lies within the range."""
+        return (self.minimum is None or value.level >= self.minimum.level) and (
+            self.maximum is None or value.level <= self.maximum.level
+        )
+
+
+class GenerationRequirements(Contract):
+    """Hard bounds on a deployment's configured ``GenerationSettings``.
+
+    A bound is met only by a configured value inside it; a deployment that does not set the
+    parameter is rejected as unknown. ``seed_required`` keeps only deployments that send a
+    fixed seed.
+    """
+
+    reasoning_effort: EffortBounds | None = None
+    reasoning_budget_tokens: ParameterBounds | None = None
+    temperature: ParameterBounds | None = None
+    top_p: ParameterBounds | None = None
+    top_k: ParameterBounds | None = None
+    frequency_penalty: ParameterBounds | None = None
+    presence_penalty: ParameterBounds | None = None
+    seed_required: bool = False
+
+
 class LLMRequirements(Contract):
     """The model capabilities, data modalities, workload, and task evidence to use.
 
     ``required_concurrency`` is the number of concurrent requests the workload needs; a
     deployment qualifies only when its known capacity is at least this value.
+    ``min_knowledge_cutoff`` keeps deployments whose declared training cutoff is that date or
+    later.
     """
 
     capabilities: frozenset[CapabilityId] = frozenset()
@@ -99,6 +177,8 @@ class LLMRequirements(Contract):
     minimum_context_window: TokenCapacity | None = None
     tokens: TokenEstimate | None = None
     required_concurrency: Concurrency | None = None
+    generation: GenerationRequirements = Field(default_factory=GenerationRequirements)
+    min_knowledge_cutoff: date | None = None
     benchmark: Identifier | None = None
     data_classification: Identifier | None = None
 
@@ -289,6 +369,8 @@ class DecisionEvidence(Contract):
     context_window: int | None
     requested_output_tokens: int | None
     max_output_tokens: int | None
+    generation: GenerationSettings
+    knowledge_cutoff: date | None
     concurrency: ConcurrencyCheck | None
     benchmark: BenchmarkEvidence | None
     performance: tuple[PerformanceEvidence, ...]
@@ -329,9 +411,7 @@ class EvaluationOptions(Contract):
 
     @model_validator(mode="after")
     def scoped_benchmark(self) -> Self:
-        """A benchmark needs a task; a quality threshold needs both."""
-        if self.requirements.benchmark is not None and self.task is None:
-            raise ValueError("benchmark comparisons require a task")
+        """A quality threshold needs an explicit benchmark."""
         if self.constraints.min_quality is not None and self.requirements.benchmark is None:
             raise ValueError("a minimum quality requires an explicit benchmark")
         return self

@@ -705,3 +705,48 @@ def test_profile_and_history_evidence_compete_by_observation_time(runtime):
     result = _evaluate(runtime, profile.key, freshness=FreshnessPolicy(max_performance_age=HOUR))
     assert _freshness(result, "performance.p95_latency_ms").observed_at == newest.observed_at
     assert _evaluate(runtime, profile.key).evidence.performance == (newest,)
+
+
+def test_profile_benchmarks_and_general_scores_rank_with_recorded_evidence(runtime, observed):
+    def score(value, **values):
+        return BenchmarkEvidence(
+            benchmark="gpqa",
+            observed_at=values.pop("observed_at", observed),
+            reference=values.pop("reference", "model-card"),
+            score=value,
+            source=values.pop("source", EvidenceSource.DECLARED),
+            **values,
+        )
+
+    profile = LLMProfile(
+        model_id="llm",
+        name="LLM",
+        version="v1",
+        benchmarks=(
+            score(0.6),
+            score(0.9, task="legal", model_version="v1"),
+            score(1, task="code"),
+        ),
+    )
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+
+    def quality(task):
+        result = runtime.evaluate(
+            ModelEvaluationRequest(
+                key=profile.key, task=task, requirements=LLMRequirements(benchmark="gpqa")
+            )
+        )
+        assert result.evidence.benchmark is not None
+        return result.evidence.benchmark.score, result.evidence.benchmark.reference
+
+    assert quality(None) == (0.6, "model-card")
+    assert quality("support") == (0.6, "model-card")
+    assert quality("legal") == (0.9, "model-card")
+    runtime.record_evidence(
+        RecordEvidenceRequest(
+            key=profile.key,
+            evidence=score(0.7, reference="eval-lab", source=EvidenceSource.MEASURED),
+        )
+    )
+    assert quality("support") == (0.7, "eval-lab")
+    assert quality("legal") == (0.9, "model-card")

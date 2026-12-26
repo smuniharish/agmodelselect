@@ -5,6 +5,16 @@ All notable changes are listed here. The project follows
 
 ## 0.2.0
 
+- Added deployment descriptors to `LLMProfile`: `provider`, `description`, `knowledge_cutoff`,
+  `generation` (`GenerationSettings`: reasoning effort, thinking budget, temperature, top-p,
+  top-k, penalties, and seed, as configured on the registered client) and declared `benchmarks`.
+  `LLMRequirements.generation` (`GenerationRequirements` with `ParameterBounds` and
+  `EffortBounds`) and `LLMRequirements.min_knowledge_cutoff` are hard constraints, and
+  `ModelFilter.providers` filters by provider. `ReasoningEffort` orders the OpenAI, Anthropic,
+  and Gemini effort levels on one scale. `DecisionEvidence` reports `generation` and
+  `knowledge_cutoff`.
+- `BenchmarkEvidence.task` is optional. An unscoped score applies to every task, a task-scoped
+  score outranks it for that task, and a benchmark requirement no longer needs a request `task`.
 - Added outcome feedback through Feedback Manager (`feedback-manager>=0.4.1`), now a required
   dependency. `record_selection` stores a decision, `report_outcome` stores how an execution went,
   `retract_outcome` withdraws a report, and `load_history` returns a `FeedbackHistory` snapshot for

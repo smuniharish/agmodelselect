@@ -38,6 +38,8 @@ def _filter_checks(
         yield "groups", bool(filters.groups & profile.groups), RejectionCode.FILTER
     if filters.tags:
         yield "tags", filters.tags <= profile.tags, RejectionCode.FILTER
+    if filters.providers:
+        yield "providers", profile.provider in filters.providers, RejectionCode.FILTER
     if filters.lifecycles:
         yield "lifecycle_filter", record.lifecycle in filters.lifecycles, RejectionCode.FILTER
 

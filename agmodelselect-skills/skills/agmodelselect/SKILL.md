@@ -9,7 +9,10 @@ metadata:
 
 1. Use `AGModelSelect()` and `ModelRegistrationRequest(profile=..., model=...)`. Keep the application's
    original object. Give each deployment an exact `model_id`, `version`, and `deployment`.
-2. Set `LLMRequirements` capabilities, modalities, token estimates, task benchmark, and
+2. Describe each deployment in `LLMProfile`: provider, description, limits, pricing, configured
+   `generation` settings (reasoning effort, thinking budget, sampling), and declared `benchmarks`.
+   Set `LLMRequirements` capabilities, modalities, token estimates, `generation` bounds,
+   `min_knowledge_cutoff`, benchmark, and
    `required_concurrency`. Use `SelectionConstraints` for limits that cannot be traded off,
    including `FreshnessPolicy` maximum evidence ages. Never guess a price, capability, capacity,
    or benchmark result. Unknown, stale, or future-dated evidence never satisfies a hard limit.

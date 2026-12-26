@@ -80,7 +80,7 @@ benchmark evidence carry a `source` (how the value was obtained) and a task scop
 | Evidence type | `source` | Task scope | Used by evaluation |
 | --- | --- | --- | --- |
 | `PerformanceEvidence` | `measured`, `estimated`, `declared`, or `unknown` (no value) | Optional `task` | Per-metric performance and concurrency capacity |
-| `BenchmarkEvidence` | `measured`, `estimated`, or `declared` | Required `task` | Quality, for the requested benchmark and task |
+| `BenchmarkEvidence` | `measured`, `estimated`, or `declared` | Optional `task` | Quality, for the requested benchmark |
 | `AvailabilityEvidence` | None | None | Availability status |
 | `TelemetryEvidence` | None | None | Retained only; never aggregated |
 
@@ -88,8 +88,10 @@ benchmark evidence carry a `source` (how the value was obtained) and a task scop
   benchmark value. A performance record with an `unknown` source carries no value, so it only
   marks the metric as unknown. Availability and telemetry evidence have no source, so
   this setting does not filter them.
-- Performance evidence scoped to another task is ignored, and benchmark evidence must match the
-  requested task. Other evidence types apply to every task.
+- Performance and benchmark evidence scoped to another task is ignored; unscoped evidence applies
+  to every task, and evidence scoped to the requested task outranks it. Other evidence types apply
+  to every task. Performance and benchmark values declared in the profile compete with recorded
+  evidence under the same rules.
 - `FreshnessPolicy` sets maximum ages for availability, performance, and benchmark evidence,
   measured from `evaluated_at` (or the current UTC time, read once per operation). Evidence dated
   after `evaluated_at` plus `max_future_skew` is never used. Telemetry is not used for decisions,
