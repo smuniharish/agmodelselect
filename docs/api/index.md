@@ -10,6 +10,17 @@ Each runtime operation takes exactly one request. The public types below are imp
 ::: agmodelselect.profile.SelectableLLM
 ::: agmodelselect.profile.LLMProfile
 ::: agmodelselect.profile.ModelKey
+::: agmodelselect.profile.Lifecycle
+::: agmodelselect.profile.Modality
+::: agmodelselect.profile.Modalities
+::: agmodelselect.profile.CapabilitySupport
+::: agmodelselect.profile.Capability
+::: agmodelselect.profile.PricingUnit
+::: agmodelselect.profile.PricingProfile
+::: agmodelselect.profile.DeploymentKind
+::: agmodelselect.profile.DeploymentLimits
+::: agmodelselect.profile.ReasoningEffort
+::: agmodelselect.profile.GenerationSettings
 ::: agmodelselect.operations
 
 ## Selection and evidence
@@ -30,3 +41,4 @@ Each runtime operation takes exactly one request. The public types below are imp
 
 ::: agmodelselect.errors.AGModelSelectError
 ::: agmodelselect.errors.ErrorCode
+::: agmodelselect.errors.ErrorInfo

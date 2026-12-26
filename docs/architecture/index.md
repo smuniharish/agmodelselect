@@ -11,9 +11,9 @@ Evidence history is bounded per deployment (`RegistrySettings.max_evidence_recor
 by observation time. Each operation reads the clock once, so every candidate's evidence freshness
 is judged at the same `evaluated_at`.
 
-The evaluator checks hard constraints, including freshness and requested concurrency, and resolves
-comparable evidence. The ranker only sees
-eligible deployments and normalizes the known ranking inputs. This keeps a cheap or capable model
+The evaluator checks hard constraints, including freshness, requested concurrency, and the
+configured generation settings, and resolves comparable evidence. The ranker only sees eligible
+deployments and normalizes the known ranking inputs. This keeps a cheap or capable model
 from scoring its way past a hard limit. Model references appear only in the registry and in
 non-serialized response fields. The decision explains the evaluated state, not the current health
 of a deployment after the snapshot. Applications own any recheck and invocation.

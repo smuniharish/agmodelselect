@@ -1,10 +1,17 @@
 flowchart LR
-    A["Application owns LLM clients"]
-    B["AGModelSelect registry"]
-    C["Metadata and evidence"]
-    D["Eligibility and ranking"]
+    A["Application owns LLM clients and executes them"]
+    B["AGModelSelect registry: profiles and original references"]
+    C["Evidence: availability, benchmarks, performance"]
+    D["Eligibility, then ranking"]
     E["Decision and original model reference"]
+    F["Feedback Manager: decisions and outcomes"]
+    G["AGXAI recorder (optional extra)"]
     A -->|"Register profile and reference"| B
-    A -->|"Submit external evidence"| B
-    B --> C --> D --> E
-    E -->|"Application handles invocation"| A
+    A -->|"Record evidence"| C
+    B --> D
+    C --> D
+    F -->|"Task and version scoped history"| D
+    D --> E
+    E -->|"Application invokes the model"| A
+    A -->|"Report outcome"| F
+    E -.->|"Observe decision"| G

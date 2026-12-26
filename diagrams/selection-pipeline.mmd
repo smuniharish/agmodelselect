@@ -1,11 +1,12 @@
 flowchart TD
     A["Validated request and consistent registry snapshot"]
-    B["Lifecycle, availability, capabilities, and context"]
-    C["Cost, latency, governance, and quality checks"]
-    D["Rank eligible deployments using comparable evidence"]
-    E["Selected deployment or no selection, plus alternatives and evidence"]
-    F["Structured checks and rejection reasons"]
-    A --> B --> C --> D --> E
-    B -->|"Ineligible"| F
-    C -->|"Ineligible"| F
-    F --> E
+    B["Admit fresh evidence; stale and future-dated count as unknown"]
+    C["Lifecycle, availability, capabilities, modalities, context, and output"]
+    D["Generation settings, knowledge cutoff, concurrency, cost, latency, governance, and quality"]
+    E["Rank eligible deployments by strategy, comparable evidence, and outcome history"]
+    F["Selected original model or no selection, plus alternatives and evidence"]
+    G["Structured checks and rejection reasons"]
+    A --> B --> C --> D --> E --> F
+    C -->|"Ineligible"| G
+    D -->|"Ineligible"| G
+    G --> F

@@ -410,7 +410,7 @@ class EvaluationOptions(Contract):
     evaluated_at: UtcDatetime | None = None
 
     @model_validator(mode="after")
-    def scoped_benchmark(self) -> Self:
+    def quality_needs_benchmark(self) -> Self:
         """A quality threshold needs an explicit benchmark."""
         if self.constraints.min_quality is not None and self.requirements.benchmark is None:
             raise ValueError("a minimum quality requires an explicit benchmark")
