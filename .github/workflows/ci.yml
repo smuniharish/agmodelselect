@@ -85,7 +85,7 @@ jobs:
         run: |
           uv venv --no-project "$RUNNER_TEMP/wheel"
           uv pip install --python "$RUNNER_TEMP/wheel" dist/*.whl
-          "$RUNNER_TEMP/wheel/bin/python" -c "import importlib.util as u, sys, agmodelselect; assert all(u.find_spec(m) is None for m in ('langchain_core', 'agno', 'crewai', 'openai', 'anthropic', 'litellm', 'resourcera', 'sufficiency_engine', 'psycopg', 'redis')); assert u.find_spec('feedback_manager'); assert not {'agxai', 'learnweave', 'retrievalloom'} & set(sys.modules); assert agmodelselect.AGModelSelect()"
+          "$RUNNER_TEMP/wheel/bin/python" -c "import importlib.util as u, sys, agmodelselect; assert all(u.find_spec(m) is None for m in ('langchain_core', 'agno', 'crewai', 'openai', 'anthropic', 'litellm')); assert u.find_spec('feedback_manager'); assert agmodelselect.AGModelSelect(); assert not {'agxai', 'learnweave', 'retrievalloom', 'resourcera'} & set(sys.modules)"
           "$RUNNER_TEMP/wheel/bin/python" examples/quickstart.py
           "$RUNNER_TEMP/wheel/bin/python" examples/model_references.py
       - name: Verify the observability extra

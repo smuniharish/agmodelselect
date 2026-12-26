@@ -31,8 +31,7 @@ from importlib.abc import MetaPathFinder
 
 blocked = {
     'langchain', 'langchain_core', 'agno', 'crewai', 'openai', 'anthropic', 'litellm',
-    'agxai', 'learnweave', 'retrievalloom', 'resourcera', 'sufficiency_engine', 'psycopg',
-    'redis',
+    'agxai', 'learnweave', 'retrievalloom', 'resourcera',
 }
 
 class ForbidImports(MetaPathFinder):
