@@ -1,0 +1,12 @@
+flowchart LR
+    A["Application runs models"]
+    B["AGModelSelect: eligibility and ranking"]
+    C["Feedback Manager: authoritative records, lifecycle, tenancy"]
+    D["LearnWeave: experiences, governance, knowledge"]
+    E["RetrievalLoom: retrieval inside LearnWeave"]
+    A -->|"Report outcomes"| B
+    B -->|"Selection and outcome records"| C
+    C -->|"Exact-task history"| B
+    C -->|"LearnWeaveFeedbackBridge"| D
+    D --> E
+    D -.->|"Reviewed knowledge via LearnedKnowledgeReader"| A

@@ -301,11 +301,16 @@ class CostEstimate(Contract):
 
 
 class CostStatus(StrEnum):
-    """Why token cost is comparable or not for this request."""
+    """Why token cost is comparable or not for this request.
+
+    ``PRICING_NOT_EFFECTIVE`` means the profile's rates take effect after the evaluation's
+    UTC date, so no current cost is known.
+    """
 
     KNOWN = "known"
     NO_TOKEN_ESTIMATE = "no_token_estimate"  # noqa: S105 -- status, not a credential
     NO_PRICING = "no_pricing"
+    PRICING_NOT_EFFECTIVE = "pricing_not_effective"
     MISSING_RATE = "missing_rate"
     CURRENCY_MISMATCH = "currency_mismatch"
 
@@ -398,8 +403,9 @@ class CustomPolicy(Contract):
 class EvaluationOptions(Contract):
     """Shared task, filters, requirements, and policy for candidate eligibility.
 
-    ``evaluated_at`` is the time evidence freshness is judged against; when omitted, each
-    operation uses the current UTC time once for all of its candidates.
+    ``evaluated_at`` is the time evidence freshness and pricing effective dates are judged
+    against; when omitted, each operation uses the current UTC time once for all of its
+    candidates.
     """
 
     task: Identifier | None = None

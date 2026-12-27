@@ -3,8 +3,10 @@
 Learning is never automatic. To turn outcomes into governed LearnWeave experiences, build an
 `OutcomeLearning` with `outcome_learning` and pass its ``scope_resolver`` and ``mapper`` to
 Feedback Manager's ``LearnWeaveFeedbackBridgeConfig``, then subscribe the bridge to the
-``FeedbackManager`` given to ``RegistrySettings``. You own the LearnWeave instance, its
-governance, and the subscription. Importing ``agmodelselect`` does not load this module.
+manager given to ``RegistrySettings``. Subscribed to a ``TenantFeedbackManager``, the bridge
+receives only that tenant's outcomes; subscribed to the base ``FeedbackManager``, it learns each
+outcome in the tenant recorded on it. You own the LearnWeave instance, its governance, and the
+subscription. Importing ``agmodelselect`` does not load this module.
 
 Both parts are Feedback Manager's own ``TemplateScopeResolver`` and
 ``StructuredExperienceMapper``, configured for AGModelSelect outcomes. Each task is learned in
@@ -37,9 +39,11 @@ from .feedback import _OUTCOME_TYPE
 class OutcomeLearningConfig(Contract):
     """Where outcomes are learned: ``tenant_id`` and a base ``namespace`` in LearnWeave.
 
-    An outcome for task ``chat`` is learned in ``{namespace}:task:chat``; an outcome without a
-    task in ``{namespace}:untasked``. Outcomes whose task contains ``:`` or whose namespace
-    would exceed 128 characters are quarantined.
+    ``tenant_id`` is used for outcomes recorded without a tenant; an outcome recorded through a
+    ``TenantFeedbackManager`` is learned in its own tenant. An outcome for task ``chat`` is
+    learned in ``{namespace}:task:chat``; an outcome without a task in ``{namespace}:untasked``.
+    Outcomes whose task contains ``:`` or whose namespace would exceed 128 characters are
+    quarantined.
     """
 
     tenant_id: Identifier

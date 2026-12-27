@@ -1,5 +1,6 @@
 """Deterministic token-rate arithmetic without exchange-rate assumptions."""
 
+from datetime import date
 from decimal import Context, Decimal, localcontext
 
 from .contracts import CostEstimate, CostStatus, TokenEstimate
@@ -7,12 +8,15 @@ from .profile import PricingProfile, PricingUnit
 
 
 def _estimate_cost(
-    pricing: PricingProfile | None, tokens: TokenEstimate | None, currency: str
+    pricing: PricingProfile | None, tokens: TokenEstimate | None, currency: str, today: date
 ) -> tuple[CostStatus, CostEstimate | None]:
     if tokens is None:
         return CostStatus.NO_TOKEN_ESTIMATE, None
     if pricing is None:
         return CostStatus.NO_PRICING, None
+    # Rates apply from the start of their effective date in UTC, never before.
+    if pricing.effective_date > today:
+        return CostStatus.PRICING_NOT_EFFECTIVE, None
     if pricing.currency != currency:
         return CostStatus.CURRENCY_MISMATCH, None
     inputs = tokens.input_tokens + tokens.reserved_system_tokens - tokens.cached_input_tokens

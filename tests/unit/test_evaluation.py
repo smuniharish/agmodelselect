@@ -26,6 +26,7 @@ from agmodelselect import (
     LLMProfile,
     LLMRequirements,
     Metric,
+    MissingMetricPolicy,
     Modalities,
     ModelDiscoveryRequest,
     ModelEvaluationRequest,
@@ -40,6 +41,7 @@ from agmodelselect import (
     RecordEvidenceRequest,
     RejectionCode,
     SelectionConstraints,
+    Strategy,
     TokenEstimate,
     UnknownContextPolicy,
 )
@@ -140,6 +142,83 @@ def test_unpriced_or_incompatible_models_cannot_pass_hard_budget(
     else:
         assert result.evidence.estimated_cost is None
         assert Metric.COST in result.evidence.unknown_metrics
+
+
+def _dated(model_id, effective, price):
+    return LLMProfile(
+        model_id=model_id,
+        name=model_id,
+        context_window=100,
+        pricing=PricingProfile(
+            currency="USD",
+            source="rates",
+            effective_date=effective,
+            input_token_price=price,
+            unit=PricingUnit.PER_TOKEN,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("evaluated_at", "active"),
+    [
+        (datetime(2026, 6, 1, tzinfo=UTC), True),
+        (datetime(2026, 6, 1, 23, 59, 59, tzinfo=UTC), True),
+        (datetime(2026, 6, 2, tzinfo=UTC), True),
+        (datetime(2026, 5, 31, 23, 59, 59, tzinfo=UTC), False),
+        # 2026-06-01T03:00+05:30 is 2026-05-31T21:30Z: the rates are not yet in effect.
+        (datetime.fromisoformat("2026-06-01T03:00:00+05:30"), False),
+        # 2026-05-31T22:00-05:00 is 2026-06-01T03:00Z: the rates are in effect.
+        (datetime.fromisoformat("2026-05-31T22:00:00-05:00"), True),
+    ],
+    ids=["same-day", "end-of-day", "after", "day-before", "ahead-of-utc", "behind-utc"],
+)
+def test_pricing_applies_from_its_effective_date_in_utc(runtime, evaluated_at, active):
+    profile = _dated("llm", date(2026, 6, 1), 1)
+    runtime.register(ModelRegistrationRequest(profile=profile, model=object()))
+    result = runtime.evaluate(
+        ModelEvaluationRequest(
+            key=profile.key,
+            requirements=LLMRequirements(tokens=TokenEstimate(input_tokens=2, output_tokens=0)),
+            constraints=SelectionConstraints(max_estimated_cost=Decimal(3)),
+            evaluated_at=evaluated_at,
+        )
+    )
+    assert result.eligible is active
+    if active:
+        assert result.evidence.cost_status == CostStatus.KNOWN
+        assert result.evidence.estimated_cost.effective_date == date(2026, 6, 1)
+    else:
+        # Future rates neither satisfy a cost limit nor produce a current estimate.
+        assert result.evidence.cost_status == CostStatus.PRICING_NOT_EFFECTIVE
+        assert result.evidence.estimated_cost is None
+        assert result.rejections[0].code == RejectionCode.UNKNOWN_METRIC
+
+
+def test_future_pricing_is_unknown_cost_when_ranking(runtime):
+    # A cheaper price list that is not yet in effect must not win on cost.
+    for profile in (_dated("current", date(2025, 1, 1), 5), _dated("future", date(2027, 1, 1), 1)):
+        runtime.register(ModelRegistrationRequest(profile=profile, model=profile.model_id))
+
+    def select(at: datetime, policy: MissingMetricPolicy = MissingMetricPolicy.LAST):
+        return runtime.select(
+            ModelSelectionRequest(
+                strategy=Strategy.COST_FIRST,
+                requirements=LLMRequirements(tokens=TokenEstimate(input_tokens=2, output_tokens=0)),
+                evaluated_at=at,
+                missing_metrics=policy,
+            )
+        )
+
+    result = select(datetime(2026, 6, 1, tzinfo=UTC))
+    assert result.selected.model == "current"
+    assert result.selected.evaluation.evidence.estimated_cost.effective_date == date(2025, 1, 1)
+    assert result.alternatives[0].evaluation.evidence.cost_status == (
+        CostStatus.PRICING_NOT_EFFECTIVE
+    )
+    assert select(datetime(2027, 1, 1, tzinfo=UTC)).selected.model == "future"
+    rejected = select(datetime(2026, 6, 1, tzinfo=UTC), MissingMetricPolicy.REJECT)
+    assert [row.key.id for row in rejected.rejected] == ["future"]
 
 
 @pytest.mark.parametrize(

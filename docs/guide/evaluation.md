@@ -91,6 +91,16 @@ Supply a currency, token unit, rate-card source, and effective date in `PricingP
 runtime uses the current supplied profile; it does not fetch, convert, or schedule price updates.
 Set the request currency with `SelectionConstraints(cost_currency="USD")`.
 
+Rates apply from the start of `effective_date` in UTC, compared with the UTC date of
+`evaluated_at`, so every candidate in one request is judged on the same date. Before that date
+the cost is unknown (`CostStatus.pricing_not_effective`): it cannot satisfy a cost limit, gives
+no estimate, and ranks under `missing_metrics` like any unknown cost. A timezone-aware
+`evaluated_at` is converted to UTC first, so `2026-06-01T01:00+05:30` is still 31 May.
+
+AGModelSelect does not decide when a rate card is too old; the application owns keeping prices
+current. `CostEstimate.effective_date` reports the date of the rates used, so outdated pricing can
+be detected and replaced with `update`.
+
 For each used segment, multiply token count by the corresponding Decimal rate and divide by the
 unit size (1 or 1,000,000). Regular input includes reserved system tokens but excludes cached
 input. The other segments are cached input and output. Sum the segments to get the estimate.

@@ -391,7 +391,10 @@ def _evaluate(entry: _Entry, options: EvaluationOptions, now: datetime) -> Model
         checks,
     )
     tokens = requirements.tokens
-    cost_status, estimate = _estimate_cost(profile.pricing, tokens, limits.cost_currency)
+    # Evaluation times are normalized to UTC, so this is the evaluation's UTC date.
+    cost_status, estimate = _estimate_cost(
+        profile.pricing, tokens, limits.cost_currency, now.date()
+    )
     if limits.max_estimated_cost is not None:
         checks.check(
             "max_estimated_cost",

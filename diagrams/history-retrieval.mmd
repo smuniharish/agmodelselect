@@ -1,0 +1,18 @@
+flowchart TD
+    A["Next deployments in key order"]
+    B["Size the grouped query to the budget left"]
+    C["Read and count every returned record"]
+    D{"Budget exceeded?"}
+    E["limit_exceeded; nothing is returned"]
+    F["Validate each record; count invalid ones"]
+    G{"Invalid records filled a read?"}
+    H["Read that deployment again with twice the limit"]
+    I{"More deployments?"}
+    J["Complete FeedbackHistory"]
+    A --> B --> C --> D
+    D -->|"Yes"| E
+    D -->|"No"| F --> G
+    G -->|"Yes"| H --> B
+    G -->|"No"| I
+    I -->|"Yes"| A
+    I -->|"No"| J

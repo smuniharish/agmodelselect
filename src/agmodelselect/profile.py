@@ -88,7 +88,13 @@ class PricingUnit(StrEnum):
 
 
 class PricingProfile(Contract):
-    """Supplied token rates; zero is an explicit rate, never a default."""
+    """Supplied token rates; zero is an explicit rate, never a default.
+
+    The rates apply from the start of ``effective_date`` in UTC. Before then, cost is unknown
+    (``pricing_not_effective``) and cannot pass a cost limit. The application keeps rates
+    current: AGModelSelect never assumes they changed, and every `CostEstimate` reports the
+    ``effective_date`` it used, so outdated rates can be detected.
+    """
 
     currency: Currency
     input_token_price: Money | None = None

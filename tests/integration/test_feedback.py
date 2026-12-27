@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ from feedback_manager import (
     FeedbackManager,
     FeedbackManagerConfig,
     FeedbackSource,
+    FeedbackStatus,
     FeedbackTarget,
     FeedbackTargetType,
     FeedbackTypeSpec,
@@ -81,8 +83,8 @@ async def _stored(manager, feedback_id):
 class _Planter:
     """Writes records Feedback Manager would refuse for AGModelSelect, into the same store."""
 
-    def __init__(self):
-        store = InMemoryFeedbackStore()
+    def __init__(self, store=None):
+        store = store or InMemoryFeedbackStore()
         self.manager = _manager(store=store)
         self._raw = FeedbackManager(FeedbackManagerConfig(store=store))
 
@@ -93,16 +95,16 @@ class _Planter:
         feedback_type="agmodelselect.outcome",
         payload=None,
         category="completion",
+        source=FeedbackSource.SYSTEM,
+        target_type="agmodelselect.deployment",
         **extra,
     ):
         return self._raw.submit(
             SubmitFeedbackRequest(
-                source=FeedbackSource.SYSTEM,
+                source=FeedbackSource(source),
                 category=FeedbackCategory(category),
                 feedback_type=feedback_type,
-                target=FeedbackTarget(
-                    type=FeedbackTargetType("agmodelselect.deployment"), id=target_id
-                ),
+                target=FeedbackTarget(type=FeedbackTargetType(target_type), id=target_id),
                 payload=payload or {},
                 **extra,
             )
@@ -477,15 +479,36 @@ def _target(stored, target_id):
         lambda stored: {"payload": {"selected": 5}},
         lambda stored: {"payload": dict(stored.payload) | {"task": "code"}},
         lambda stored: _target(stored, str(uuid4())),
+        lambda stored: {"feedback_type": "agmodelselect.outcome"},
+        lambda stored: {"category": FeedbackCategory.COMPLETION},
+        lambda stored: {
+            "target": stored.target.model_copy(
+                update={"type": FeedbackTargetType("agmodelselect.deployment")}
+            )
+        },
+        lambda stored: {"source": FeedbackSource("human")},
+        lambda stored: {"observed_at": stored.observed_at - timedelta(days=1)},
+        lambda stored: {"idempotency_key": "someone-else"},
     ],
-    ids=["malformed", "different-decision", "different-selection"],
+    ids=[
+        "malformed",
+        "different-decision",
+        "different-selection",
+        "wrong-type",
+        "wrong-category",
+        "wrong-target-type",
+        "wrong-source",
+        "different-observation-time",
+        "different-idempotency-key",
+    ],
 )
 def test_selection_records_a_store_alters_are_rejected(change):
     runtime = _runtime(_manager(store=_CorruptingStore(change)))
-    result = runtime.select(ModelSelectionRequest(task="chat"))
+    result = runtime.select(ModelSelectionRequest(task="chat", evaluated_at=NOW))
     with pytest.raises(AGModelSelectError) as rejected:
         _run(runtime.record_selection(SelectionRecordRequest(result=result)))
     assert rejected.value.info.code == ErrorCode.FEEDBACK_REJECTED
+    assert rejected.value.info.message == "Stored selection record is not valid"
 
 
 @pytest.mark.parametrize(
@@ -495,14 +518,88 @@ def test_selection_records_a_store_alters_are_rejected(change):
         lambda stored: {"category": FeedbackCategory.FAILURE},
         lambda stored: {"feedback_type": "other"},
         lambda stored: _target(stored, "steady///chat"),
+        lambda stored: {
+            "target": stored.target.model_copy(
+                update={"type": FeedbackTargetType("agmodelselect.selection")}
+            )
+        },
+        lambda stored: {"source": FeedbackSource("human")},
+        lambda stored: {"observed_at": stored.observed_at - timedelta(days=1)},
+        lambda stored: {"idempotency_key": "someone-else"},
+        lambda stored: {"payload": dict(stored.payload) | {"selection_id": str(uuid4())}},
+        lambda stored: {"payload": dict(stored.payload) | {"task": "code"}},
+        lambda stored: {"payload": dict(stored.payload) | {"source": "human"}},
     ],
-    ids=["malformed", "wrong-category", "wrong-type", "wrong-target"],
+    ids=[
+        "malformed",
+        "wrong-category",
+        "wrong-type",
+        "wrong-target",
+        "wrong-target-type",
+        "wrong-source",
+        "different-observation-time",
+        "different-idempotency-key",
+        "different-selection",
+        "different-task",
+        "payload-source",
+    ],
 )
 def test_outcomes_a_store_alters_are_rejected(change):
     runtime = _runtime(_manager(store=_CorruptingStore(change)))
     with pytest.raises(AGModelSelectError) as rejected:
-        _run(runtime.report_outcome(_report()))
+        _run(runtime.report_outcome(_report(selection_id=uuid4())))
     assert rejected.value.info.code == ErrorCode.FEEDBACK_REJECTED
+    assert rejected.value.info.message == "Stored feedback is not a valid outcome"
+
+
+class _ReplayCorruptingStore(InMemoryFeedbackStore):
+    """A faulty custom store that alters the record it returns for an idempotency replay."""
+
+    def __init__(self, change):
+        super().__init__()
+        self.change = change
+
+    async def query(self, query):
+        found = await super().query(query)
+        if query.idempotency_key is None:
+            return found
+        return [event.model_copy(update=self.change(event)) for event in found]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda stored: {"source": FeedbackSource("human")},
+        lambda stored: {"target": stored.target.model_copy(update={"id": "steady///chat"})},
+        lambda stored: {"category": FeedbackCategory.FAILURE},
+    ],
+    ids=["wrong-source", "wrong-target", "wrong-category"],
+)
+def test_replays_a_store_alters_are_never_accepted(change):
+    runtime = _runtime(_manager(store=_ReplayCorruptingStore(change)))
+    result = runtime.select(ModelSelectionRequest(task="chat", evaluated_at=NOW))
+
+    async def scenario():
+        outcome = await runtime.report_outcome(_report(idempotency_key="outcome"))
+        selection = await runtime.record_selection(
+            SelectionRecordRequest(result=result, idempotency_key="selection")
+        )
+        assert not outcome.replayed
+        assert not selection.replayed
+        codes = []
+        for operation in (
+            runtime.report_outcome(_report(idempotency_key="outcome")),
+            runtime.record_selection(
+                SelectionRecordRequest(result=result, idempotency_key="selection")
+            ),
+        ):
+            with pytest.raises(AGModelSelectError) as rejected:
+                await operation
+            codes.append(rejected.value.info.code)
+        return codes
+
+    # Feedback Manager compares the replayed envelope with the retry: an idempotency conflict.
+    assert _run(scenario()) == [ErrorCode.CONFLICT, ErrorCode.CONFLICT]
 
 
 def test_outcomes_whose_category_contradicts_the_payload_are_not_evidence():
@@ -731,22 +828,26 @@ def test_history_budget_is_enforced_without_partial_results():
             await runtime.report_outcome(_report(STEADY))
         await planter.plant(target_id="chat///chat")
         one = await runtime.load_history(
-            FeedbackHistoryRequest(task="chat", keys=frozenset({CHAT}), max_observations=3)
+            FeedbackHistoryRequest(task="chat", keys=frozenset({CHAT}), max_records=4)
         )
-        both = await runtime.load_history(FeedbackHistoryRequest(task="chat", max_observations=6))
-        with pytest.raises(AGModelSelectError) as exceeded:
-            await runtime.load_history(FeedbackHistoryRequest(task="chat", max_observations=5))
-        assert exceeded.value.info.code == ErrorCode.LIMIT_EXCEEDED
+        both = await runtime.load_history(FeedbackHistoryRequest(task="chat", max_records=7))
+        for budget, keys in ((3, frozenset({CHAT})), (6, frozenset())):
+            # The unreadable record is read too, so it uses up the budget.
+            with pytest.raises(AGModelSelectError) as exceeded:
+                await runtime.load_history(
+                    FeedbackHistoryRequest(task="chat", keys=keys, max_records=budget)
+                )
+            assert exceeded.value.info.code == ErrorCode.LIMIT_EXCEEDED
         return one, both
 
     one, both = _run(scenario())
     assert len(one.observations) == 3
-    # The unreadable record is counted, but it does not use up the budget.
     assert one.invalid_records == 1
     assert len(both.observations) == 6
+    assert both.invalid_records == 1
     for budget in (0, 1_000_001):
-        with pytest.raises(ValueError, match="max_observations"):
-            FeedbackHistoryRequest(max_observations=budget)
+        with pytest.raises(ValueError, match="max_records"):
+            FeedbackHistoryRequest(max_records=budget)
 
 
 def test_history_is_identical_whatever_the_registration_order():
@@ -789,9 +890,12 @@ def test_large_registries_are_read_in_bounded_grouped_queries():
     async def scenario():
         for key in (keys[0], keys[-1]):
             await runtime.report_outcome(_report(key))
-        return await runtime.load_history(FeedbackHistoryRequest(task="chat"))
+        return await runtime.load_history(
+            FeedbackHistoryRequest(task="chat", limit_per_deployment=100)
+        )
 
     history = _run(scenario())
+    # The default budget of 100,000 records fits 1,000 deployments read 100 records each.
     assert store.grouped_sizes == [1_000, 1]
     assert [item.key for item in history.observations] == [keys[0], keys[-1]]
 
@@ -807,11 +911,11 @@ def test_large_history_loads_within_the_budget():
                     _report(key, observed_at=NOW - timedelta(minutes=minute))
                 )
         limited = await runtime.load_history(
-            FeedbackHistoryRequest(task="chat", limit_per_deployment=20, max_observations=2_000)
+            FeedbackHistoryRequest(task="chat", limit_per_deployment=20, max_records=2_000)
         )
         with pytest.raises(AGModelSelectError) as exceeded:
             await runtime.load_history(
-                FeedbackHistoryRequest(task="chat", limit_per_deployment=20, max_observations=1_999)
+                FeedbackHistoryRequest(task="chat", limit_per_deployment=20, max_records=1_999)
             )
         assert exceeded.value.info.code == ErrorCode.LIMIT_EXCEEDED
         return limited
@@ -849,3 +953,303 @@ def test_history_keeps_the_latest_admissible_outcomes(states, limit):
 
     admissible, history = _run(scenario())
     assert {item.feedback_id for item in history.observations} == set(admissible[-limit:])
+
+
+class _ReadingStore(InMemoryFeedbackStore):
+    """Counts every record returned for history and can misbehave like a faulty custom store."""
+
+    def __init__(self, change=None, ignore_limit=False):
+        super().__init__()
+        self.change = change
+        self.ignore_limit = ignore_limit
+        self.returned = 0
+
+    async def query_grouped(self, request):
+        if self.ignore_limit:
+            request = replace(request, limit_per_target=10_000)
+        groups = await super().query_grouped(request)
+        self.returned += sum(len(events) for events in groups.values())
+        if self.change is None:
+            return groups
+        return {
+            target: [self.change(event) for event in events] for target, events in groups.items()
+        }
+
+
+async def _seed(runtime, key=CHAT, count=1, start=0):
+    """Report ``count`` valid outcomes, observed one minute apart, oldest first."""
+    reported = []
+    for number in range(start, start + count):
+        receipt = await runtime.report_outcome(
+            _report(key, observed_at=NOW - timedelta(hours=1) + timedelta(minutes=number))
+        )
+        reported.append(receipt.observation.feedback_id)
+    return reported
+
+
+_INVALID = {
+    "category": {"category": "failure", "payload": _payload(CHAT, "success")},
+    "outcome-category": {"category": "model_selection", "payload": _payload(CHAT, "success")},
+    "target-id": {"payload": _payload(STEADY, "success")},
+    "source": {"source": "evaluator", "payload": _payload(CHAT, "success")},
+    "malformed": {"payload": {"key": "nonsense"}},
+}
+
+
+@pytest.mark.parametrize("kind", list(_INVALID))
+def test_a_newer_invalid_record_never_hides_an_older_valid_outcome(kind):
+    planter = _Planter()
+    runtime = _runtime(planter.manager)
+
+    async def scenario():
+        valid = await _seed(runtime)
+        await planter.plant(target_id="chat///chat", **_INVALID[kind])
+        history = await runtime.load_history(
+            FeedbackHistoryRequest(task="chat", limit_per_deployment=1)
+        )
+        return valid, history
+
+    valid, history = _run(scenario())
+    assert [item.feedback_id for item in history.observations] == valid
+    assert history.invalid_records == 1
+
+
+def test_records_for_another_target_type_are_never_read():
+    planter = _Planter()
+    runtime = _runtime(planter.manager)
+
+    async def scenario():
+        valid = await _seed(runtime)
+        await planter.plant(
+            target_id="chat///chat",
+            target_type="agmodelselect.selection",
+            payload=_payload(CHAT, "success"),
+            source="application",
+        )
+        return valid, await runtime.load_history(
+            FeedbackHistoryRequest(task="chat", limit_per_deployment=1)
+        )
+
+    valid, history = _run(scenario())
+    assert [item.feedback_id for item in history.observations] == valid
+    assert history.invalid_records == 0
+
+
+def _naive_time(event):
+    return {"observed_at": event.observed_or_created_at.replace(tzinfo=None)}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        _naive_time,
+        lambda event: {"status": FeedbackStatus.REJECTED},
+        lambda event: {"feedback_type": "other"},
+        lambda event: {"target": event.target.model_copy(update={"id": "steady///chat"})},
+        lambda event: {"source": FeedbackSource("human")},
+    ],
+    ids=["naive-timestamp", "inadmissible-status", "wrong-type", "wrong-target", "wrong-source"],
+)
+def test_records_a_store_alters_are_checked_again_on_read(change):
+    newest = {}
+
+    def corrupt(event):
+        return event.model_copy(update=change(event)) if event.feedback_id in newest else event
+
+    runtime = _runtime(_manager(store=_ReadingStore(corrupt)))
+
+    async def scenario():
+        valid = await _seed(runtime, count=2)
+        newest[valid[-1]] = True
+        return valid, await runtime.load_history(
+            FeedbackHistoryRequest(task="chat", limit_per_deployment=1)
+        )
+
+    valid, history = _run(scenario())
+    # The corrupted newest record is counted, and the older valid outcome takes its place.
+    assert [item.feedback_id for item in history.observations] == valid[:1]
+    assert history.invalid_records == 1
+
+
+def _bury(planter, runtime, keys, invalid):
+    """Each key gets two older valid outcomes under ``invalid`` newer invalid records."""
+
+    async def scenario():
+        valid = {}
+        for key in keys:
+            valid[key] = await _seed(runtime, key, count=2)
+            for _ in range(invalid):
+                await planter.plant(target_id=f"{key.id}///chat", payload={"key": "nonsense"})
+        return valid
+
+    return scenario()
+
+
+def test_invalid_records_in_every_deployment_are_read_past_within_the_budget():
+    store = _CountingStore()
+    planter = _Planter(store)
+    runtime = _runtime(planter.manager)
+    valid = _run(_bury(planter, runtime, (CHAT, STEADY), invalid=3))
+    history = _run(
+        runtime.load_history(FeedbackHistoryRequest(task="chat", limit_per_deployment=2))
+    )
+    assert {item.feedback_id for item in history.observations} == {
+        *valid[CHAT],
+        *valid[STEADY],
+    }
+    assert history.invalid_records == 6
+    # Each read that held too few valid outcomes was repeated with twice the limit: 2, 4, 8.
+    assert store.grouped_sizes == [2, 2, 2]
+
+
+def test_reading_past_invalid_records_fails_explicitly_when_the_budget_runs_out():
+    planter = _Planter()
+    runtime = _runtime(planter.manager)
+    _run(_bury(planter, runtime, (CHAT,), invalid=3))
+
+    def load(budget):
+        request = FeedbackHistoryRequest(
+            task="chat", keys=frozenset({CHAT}), limit_per_deployment=2, max_records=budget
+        )
+        return _run(runtime.load_history(request))
+
+    # Reads of 2, then 4, then all 5 records: 11 records in total.
+    assert len(load(11).observations) == 2
+    with pytest.raises(AGModelSelectError) as exceeded:
+        load(10)
+    assert exceeded.value.info.code == ErrorCode.LIMIT_EXCEEDED
+    assert "max_records" in exceeded.value.info.message
+
+
+@pytest.mark.parametrize(("budget", "fits"), [(6, True), (5, False)])
+@pytest.mark.parametrize("limit", [3, 1_000])
+def test_a_budget_reached_exactly_fits_and_one_more_record_does_not(budget, fits, limit):
+    store = _ReadingStore()
+    runtime = _runtime(_manager(store=store))
+
+    async def scenario():
+        for key in (CHAT, STEADY):
+            await _seed(runtime, key, count=3)
+        return await runtime.load_history(
+            FeedbackHistoryRequest(task="chat", limit_per_deployment=limit, max_records=budget)
+        )
+
+    if fits:
+        assert len(_run(scenario()).observations) == 6
+    else:
+        with pytest.raises(AGModelSelectError) as exceeded:
+            _run(scenario())
+        assert exceeded.value.info.code == ErrorCode.LIMIT_EXCEEDED
+    # At most one record beyond the budget is ever read, to tell a fit from an overflow.
+    assert store.returned <= budget + 1
+
+
+def test_a_small_budget_reads_a_large_registry_without_exceeding_it():
+    store = _ReadingStore()
+    keys = [ModelKey(id=f"model-{number:04}") for number in range(1_500)]
+    runtime = _runtime(_manager(store=store), keys)
+
+    async def scenario():
+        for key in (keys[0], keys[-1]):
+            await _seed(runtime, key, count=2)
+        empty = await runtime.load_history(FeedbackHistoryRequest(task="code", max_records=1))
+        fits = await runtime.load_history(FeedbackHistoryRequest(task="chat", max_records=4))
+        with pytest.raises(AGModelSelectError) as exceeded:
+            await runtime.load_history(FeedbackHistoryRequest(task="chat", max_records=3))
+        assert exceeded.value.info.code == ErrorCode.LIMIT_EXCEEDED
+        return empty, fits
+
+    empty, fits = _run(scenario())
+    assert empty.observations == ()
+    assert [item.key for item in fits.observations] == [keys[0]] * 2 + [keys[-1]] * 2
+    assert store.returned <= 4 + 4
+
+
+def test_grouped_queries_shrink_with_the_budget_left():
+    store = _CountingStore()
+    keys = [ModelKey(id=f"model-{number:02}") for number in range(30)]
+    runtime = _runtime(_manager(store=store), keys)
+
+    async def scenario():
+        for key in keys:
+            await _seed(runtime, key, count=2)
+        return await runtime.load_history(
+            FeedbackHistoryRequest(task="chat", limit_per_deployment=4, max_records=60)
+        )
+
+    history = _run(scenario())
+    assert len(history.observations) == 60
+    # Each query asks for at most the budget left: 60 // 4, then 30 // 4, and so on.
+    assert store.grouped_sizes == [15, 7, 4, 2, 1, 1]
+
+
+def test_a_store_returning_more_than_requested_is_refused():
+    runtime = _runtime(_manager(store=_ReadingStore(ignore_limit=True)))
+
+    async def scenario():
+        await _seed(runtime, count=3)
+        with pytest.raises(AGModelSelectError) as error:
+            await runtime.load_history(FeedbackHistoryRequest(task="chat", limit_per_deployment=2))
+        return error.value.info
+
+    info = _run(scenario())
+    assert info.code == ErrorCode.FEEDBACK_UNAVAILABLE
+    assert info.message == "Feedback store returned records out of scope"
+
+
+def test_a_large_history_is_refused_without_reading_it_all():
+    store = _ReadingStore()
+    keys = [ModelKey(id=f"model-{number:02}") for number in range(20)]
+    runtime = _runtime(_manager(store=store), keys)
+
+    async def scenario():
+        for key in keys:
+            await _seed(runtime, key, count=100)
+        with pytest.raises(AGModelSelectError) as exceeded:
+            await runtime.load_history(FeedbackHistoryRequest(task="chat", max_records=500))
+        return exceeded.value.info.code
+
+    assert _run(scenario()) == ErrorCode.LIMIT_EXCEEDED
+    # 2,000 records are stored; only the budget, plus one record, was ever read.
+    assert store.returned <= 501
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    histories=lists(lists(sampled_from(["valid", "invalid"]), max_size=6), min_size=1, max_size=4),
+    limit=integers(min_value=1, max_value=4),
+    budget=integers(min_value=1, max_value=30),
+)
+def test_history_is_complete_or_refused_and_never_reads_past_the_budget(histories, limit, budget):
+    store = _ReadingStore()
+    planter = _Planter(store)
+    keys = [ModelKey(id=f"model-{number}") for number in range(len(histories))]
+    runtime = _runtime(planter.manager, keys)
+
+    async def scenario():
+        for key, records in zip(keys, histories, strict=True):
+            for number, record in enumerate(records):
+                if record == "valid":
+                    await _seed(runtime, key, start=number)
+                else:
+                    await planter.plant(target_id=f"{key.id}///chat", payload={"key": "x"})
+        complete = await runtime.load_history(
+            FeedbackHistoryRequest(task="chat", limit_per_deployment=limit)
+        )
+        store.returned = 0
+        try:
+            bounded = await runtime.load_history(
+                FeedbackHistoryRequest(task="chat", limit_per_deployment=limit, max_records=budget)
+            )
+        except AGModelSelectError as error:
+            bounded = error.info.code
+        return complete, bounded
+
+    complete, bounded = _run(scenario())
+    assert store.returned <= budget + 1
+    if bounded == ErrorCode.LIMIT_EXCEEDED:
+        # Doubling re-reads less than twice what it already read, so 3x every record always fits.
+        assert budget < 3 * sum(len(records) for records in histories)
+    else:
+        assert bounded.observations == complete.observations
+        assert bounded.invalid_records == complete.invalid_records

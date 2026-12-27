@@ -128,21 +128,27 @@ which `CandidateScore.feedback` reports for every score it influenced.
   `evaluated_at` plus `max_future_skew`, or older than `HistoricalFeedback.max_age`. Below
   `min_samples` of summed confidence, it is ignored.
 - Retracted, cancelled, and expired records are never loaded, and are skipped before the
-  per-deployment limit so they cannot displace valid outcomes. Records that do not parse as
-  outcomes for the queried key and task, or whose Feedback Manager category contradicts the
-  outcome, are skipped and counted, not repaired.
+  per-deployment limit so they cannot displace valid outcomes. Records whose type, category,
+  target, source, payload, or timestamps are not a valid outcome for the queried key and task are
+  skipped and counted, not repaired, and a deployment is read again with a larger limit so they
+  cannot displace older valid outcomes either.
 - A reused idempotency key returns the stored record only when every field except the
   observation time matches; anything else is a `conflict`. `FEEDBACK_TYPES` makes Feedback
   Manager reject malformed records and any redaction that adds, removes, or changes a payload
-  field, with `feedback_rejected`; a store that returns a different record is rejected too.
-  Error messages never echo stored payloads.
-- `load_history` is bounded by `max_observations` and fails with `limit_exceeded` rather than
+  field, with `feedback_rejected`. Every stored selection and outcome record is checked against
+  the submission, envelope and payload, so a store that returns a different record is rejected
+  too. Error messages never echo stored payloads.
+- `load_history` is bounded by `max_records`, which counts every record read, valid or not.
+  Queries are sized to the budget left, and the call fails with `limit_exceeded` rather than
   returning a partial snapshot as if it were complete.
+- Pass a `TenantFeedbackManager` to isolate tenants. The tenant comes from the manager, never from
+  a request; records from another tenant are never read, retracted, or ranked, and a store that
+  returns them fails with `feedback_unavailable`.
 - Store failures raise `feedback_unavailable`; they are never treated as empty history or as a
   recorded outcome. Recording a selection does not record a successful execution.
 - Like evidence, `source` and `confidence` are caller labels. Expose `report_outcome` and
-  `retract_outcome` only to trusted application components, and use Feedback Manager's tenancy,
-  redaction, and lifecycle policies where records need further control.
+  `retract_outcome` only to trusted application components, and use Feedback Manager's
+  redaction and lifecycle policies where records need further control.
 
 ### Bounded in-memory storage
 

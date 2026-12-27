@@ -45,6 +45,12 @@ once its summed confidence reaches `min_samples`. It reorders eligible deploymen
 changes eligibility; `feedback_influenced` on the result says whether it changed the ranking.
 Without history, selection uses only profiles and evidence.
 
+Missing, insufficient, or excluded history is unknown performance, never a score of zero. History
+refines the strategy's evidence rather than replacing it: under `last` and `ignore`, a deployment
+with no known strategy metric ranks after deployments with one, whatever its history. Among
+deployments with no known strategy metric, an unknown history ranks below a good record and above
+a poor one. See [missing history](feedback.md#missing-history-is-not-poor-performance).
+
 The result includes the applied strategy, weights, constraints, custom policy ID, and the
 `evaluated_at` time used for freshness, with each
 candidate's checks, rejections, evidence, and (for eligible candidates) ranking contributions.

@@ -6,7 +6,9 @@
   },
   "configChecksum": "368285a037f89a1d8f942f9075a7fd19bdc3a15992cdd1290df4df5a7996fdf8",
   "sources": {
-    "architecture-overview.mmd": "396fbb8f6ba08dc3f167f72bbec224796b243d5085894eec4eff71b791e36ead",
+    "architecture-overview.mmd": "9290c54292fbaabb3524fdde0580017e56f60ec9036285ecc2a50c003fca40dc",
+    "feedback-responsibilities.mmd": "dd27d8a39db97cefa9915d85be2a693246fd1dd2a2ecda4b498d11fe04d0daa5",
+    "history-retrieval.mmd": "ca679a7cdfea8ebb8613195e516f285987f74a0f8e120413df730b8d48cfd7f2",
     "selection-pipeline.mmd": "0459a5a31fb5d7081acec44bd7fbdd9b6a1ca133e63325b7d3d5a0a0e6e60ac7"
   }
 }

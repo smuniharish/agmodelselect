@@ -33,6 +33,8 @@ _WEIGHTS = {
     Strategy.CAPABILITY_FIRST: SoftPreferences(capabilities=1),
 }
 _LOWER_IS_BETTER = {Metric.COST, Metric.LATENCY}
+# Orders deployments that have no strategy evidence; never reported as a score.
+_NEUTRAL = Decimal("0.5")
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +94,7 @@ def _history(
                 else None
             )
             if not used:
-                status = HistoryStatus.NONE
+                status = HistoryStatus.EXCLUDED if rows else HistoryStatus.NONE
             elif samples >= minimum:
                 status = HistoryStatus.USED
             else:
@@ -174,10 +176,49 @@ def _ranking(
             row.known_weight.copy_negate()
             if request.missing_metrics == MissingMetricPolicy.LAST
             else 0,
-            row.score.copy_negate() if row.score is not None else 1,
+            # History refines strategy evidence but never stands in for it. Deployments without
+            # strategy evidence rank after those with it; among them, known outcomes are
+            # compared with a neutral midpoint, so unknown performance sits between good and
+            # poor recorded performance instead of below both.
+            not row.known_weight,
+            (row.score if row.score is not None else _NEUTRAL).copy_negate(),
             _key_order(row.candidate.evaluation.key),
         ),
     )
+
+
+_HISTORY_NOTES = {
+    HistoryStatus.USED: " Recorded outcomes for this task contributed to the score.",
+    HistoryStatus.INSUFFICIENT: (
+        " Recorded outcomes did not contribute: their summed confidence is below min_samples."
+    ),
+    HistoryStatus.EXCLUDED: (
+        " Recorded outcomes did not contribute: all were older than max_age or future-dated."
+    ),
+    HistoryStatus.NONE: (
+        " No outcomes were recorded for this task; missing history is not poor performance."
+    ),
+}
+
+
+def _order_value(row: _Rank) -> Decimal:
+    return row.score if row.score is not None else _NEUTRAL
+
+
+def _explanation(row: _Rank, best: _Rank, missing: MissingMetricPolicy) -> str:
+    if missing == MissingMetricPolicy.LAST and row.known_weight < best.known_weight:
+        return "Less weighted evidence is known than for the selected deployment."
+    if not row.known_weight and best.known_weight:
+        return "No strategy metric is known; ranked after deployments with known metrics."
+    if _order_value(row) == _order_value(best):
+        return "Tied with the selected deployment; sorted later by deployment key."
+    if row.score is None:
+        return (
+            "No scoring dimension is known; the selected deployment has better recorded outcomes."
+        )
+    if best.score is None:
+        return "Recorded outcomes fall below the neutral midpoint used for unknown performance."
+    return "Lower weighted score than the selected deployment."
 
 
 def _scores(
@@ -186,17 +227,13 @@ def _scores(
     scores: list[CandidateScore] = []
     for index, row in enumerate(ranked):
         history = histories.get(row.candidate.evaluation.key)
-        explanation = "Highest-ranked eligible deployment under the requested preferences."
-        if index:
-            best = ranked[0]
-            if missing == MissingMetricPolicy.LAST and row.known_weight < best.known_weight:
-                explanation = "Less weighted evidence is known than for the selected deployment."
-            elif row.score != best.score:
-                explanation = "Lower weighted score than the selected deployment."
-            else:
-                explanation = "Tied with the selected deployment; sorted later by deployment key."
-        if history is not None and history.utility is not None:
-            explanation += " Recorded outcomes for this task contributed to the score."
+        explanation = (
+            _explanation(row, ranked[0], missing)
+            if index
+            else "Highest-ranked eligible deployment under the requested preferences."
+        )
+        if history is not None:
+            explanation += _HISTORY_NOTES[history.summary.status]
         scores.append(
             CandidateScore(
                 model=row.candidate.entry.model,
@@ -261,6 +298,11 @@ def _select(entries: tuple[_Entry, ...], request: ModelSelectionRequest) -> Mode
             f"missing metrics: {request.missing_metrics.value}; "
             "ties use ID, version, then deployment."
         )
+        if request.history is not None:
+            explanation += (
+                " Outcome history refines strategy evidence; deployments without usable history"
+                " are not penalized."
+            )
         if influenced:
             explanation += " Recorded outcomes for this task changed the ranking."
     return ModelSelectionResult(

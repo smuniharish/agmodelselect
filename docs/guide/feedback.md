@@ -55,11 +55,35 @@ record says. Among eligible deployments, a deployment's history contributes one
   that threshold, it is reported as `insufficient` and ignored.
 - **Weight:** `HistoricalFeedback.weight` is relative to the strategy's ranking weights.
 
-A deployment without usable history is scored on its other inputs alone; it is not penalized.
+### Missing history is not poor performance
+
+Each candidate's `CandidateScore.feedback.status` says which evidence state applied:
+
+| Status | Meaning | Effect on ranking |
+| --- | --- | --- |
+| `used` | Enough confident outcomes | Contributes `historical_feedback`, from 0 (all failures) to 1 |
+| `insufficient` | Outcomes exist, but their summed confidence is below `min_samples` | None; performance is unknown |
+| `excluded` | Outcomes exist, but all are too old (`max_age`) or dated too far in the future | None; performance is unknown |
+| `none` | No outcomes for this deployment and task | None; performance is unknown |
+
+An unknown history is never scored as zero and never counts as a failure. History refines the
+strategy's own evidence; it does not stand in for it:
+
+1. Deployments are first ordered by how much strategy evidence is known (`known_weight`, which
+   excludes history), exactly as `MissingMetricPolicy` already specifies. Under `last`, more known
+   evidence ranks first. Under `ignore` and `last`, deployments with no known strategy metric
+   rank after those with one. `reject` removes them before ranking.
+2. Among deployments with equal standing, the weighted score decides. When no strategy metric is
+   known, an unknown history sits at the neutral midpoint, 0.5: a deployment with a good record
+   ranks above an unknown one, and an unknown one above a deployment with a poor record. The
+   midpoint only orders candidates; it is never reported as a score.
+3. Ties fall back to key order, so the ranking is deterministic.
+
 `CandidateScore.feedback` reports each candidate's history status, sample count, utility,
-exclusions, and the Feedback Manager record IDs it used. `ModelSelectionResult.feedback_influenced`
-is true, and the explanation says so, only when history changed the order compared with the same
-request without history. `known_weight`, which drives `MissingMetricPolicy.LAST`, excludes history.
+exclusions, and the Feedback Manager record IDs it used, and each candidate's explanation says
+why its history did or did not contribute. `ModelSelectionResult.feedback_influenced` is true, and
+the explanation says so, only when history changed the order compared with the same request
+without history.
 
 ## Cold start and failures
 
@@ -74,11 +98,12 @@ Failures are explicit:
 | The Feedback Manager store fails | `feedback_unavailable`; nothing is treated as recorded or retrieved |
 | Feedback Manager rejects the request, for example a redaction policy refuses it or changes a field Feedback Manager protects | `feedback_rejected` |
 | The store returns a record that does not match what was submitted | `feedback_rejected` |
+| The store returns records outside the manager's tenant, or more records than were asked for | `feedback_unavailable` |
 | A retracted outcome is not found, or the ID is not an outcome | `not_found` |
 | The outcome was already closed, for example resolved | `conflict` |
 | An idempotency key is reused for a different report, decision, or record type | `conflict` |
-| Loading history would exceed `max_observations` | `limit_exceeded`; no partial history is returned |
-| A supplied `FeedbackManager` does not register `FEEDBACK_TYPES` | `invalid_contract` when `AGModelSelect` is created |
+| Loading history would read more than `max_records` records | `limit_exceeded`; no partial history is returned |
+| A supplied manager does not register `FEEDBACK_TYPES` | `invalid_contract` when `AGModelSelect` is created |
 
 Error messages never include stored payloads.
 
@@ -95,6 +120,23 @@ Feedback Manager then enforces them for every writer: it rejects a malformed pay
 category or target type the record type does not allow, and it stops a redaction policy from
 adding, removing, or changing any payload field. A redaction policy may add other fields; they
 are ignored when records are read.
+
+## Record integrity
+
+Every record Feedback Manager returns is checked before it is trusted, so a custom or
+non-conforming store cannot slip in a record that only looks right:
+
+- **Selection records:** after a submission or a replay, the stored record must have the selection
+  record type, the `model_selection` category, the `agmodelselect.selection` target with the
+  selection ID, the submitted source and idempotency key, and exactly the submitted decision.
+- **Outcomes:** the stored record must have the outcome record type, the category matching the
+  outcome, the deployment target for the submitted key and task, the submitted source and
+  idempotency key, and every submitted payload field: outcome, quality, confidence, task,
+  selection ID, latency, and cost. Its observation time must equal the submitted one, except on a
+  replay, where the stored time wins.
+
+Anything else fails with `feedback_rejected` and the record is not reported as stored. The
+message names no stored values.
 
 ## Idempotency
 
@@ -113,27 +155,43 @@ record.
 ## Loading history
 
 `load_history` returns, for each deployment, up to `limit_per_deployment` of its most recently
-reported **admissible** outcomes, for the registered deployments or the `keys` you name.
+reported **admissible, valid** outcomes, for the registered deployments or the `keys` you name.
 Admissible means received, acknowledged, handled, or resolved. Feedback Manager filters out
 rejected (retracted), cancelled, and expired records before the limit is applied, so newer
 withdrawn records never push older valid outcomes out. Set `observed_after` to bound the
 observation window in the store query.
 
+### Invalid records
+
+Each record read is checked for its record type, category (a success must be a `completion`, a
+failure a `failure`), target type, target ID matching the payload's key and task, source,
+payload, status, and timezone-aware timestamps. A record that fails any check is skipped, counted
+in `FeedbackHistory.invalid_records`, and never affects ranking.
+
+An invalid record never hides an older valid one. When invalid records fill a deployment's read,
+that deployment is read again with twice the limit until `limit_per_deployment` valid outcomes are
+found or its history is exhausted.
+
+### Retrieval budget
+
+`max_records` (default 100,000, at most 1,000,000) bounds every record read from Feedback
+Manager for one call: valid and invalid records, and records read again by a larger read. Before
+each query, the number of deployments in it and their per-deployment limit are sized so the
+query can never return more than the budget left, so a small budget never materializes a large
+response. A store that returns more than it was asked for fails with `feedback_unavailable`.
+
+When a complete snapshot would need more than the budget, the call fails with `limit_exceeded`.
+It never returns partial history, skips a deployment, or lowers the per-deployment limit. Narrow
+`keys`, lower `limit_per_deployment`, or raise `max_records`. A returned `FeedbackHistory` is
+therefore always complete for the limits requested. If loading history fails, the application
+decides whether to select without history.
+
+![Budgeted history retrieval](../assets/diagrams/history-retrieval.png)
+
 Deployments are read with Feedback Manager's grouped query, up to 1,000 deployments per call, in
 key order. A store designed for scale answers each group in one round trip; the in-memory store
 reads the targets one after another. The result and any limit error do not depend on
 registration order.
-
-Records that are not valid outcomes are skipped and counted in `FeedbackHistory.invalid_records`:
-malformed payloads, records whose target does not match the payload, and records whose Feedback
-Manager category contradicts the outcome (a success must be a `completion`, a failure a
-`failure`). They never affect ranking.
-
-`max_observations` (default 100,000, at most 1,000,000) caps the whole snapshot. If the
-admissible outcomes would exceed it, the call fails with `limit_exceeded` instead of returning a
-truncated snapshot; narrow `keys`, lower `limit_per_deployment`, or raise `max_observations`. A
-returned `FeedbackHistory` is always complete for the limits requested. If loading history fails,
-the application decides whether to select without history.
 
 Outcomes keep `latency_ms` and `cost` as provenance; ranking uses only the outcome, quality, and
 confidence. Latency and cost rankings come from deployment profiles and evidence.
@@ -158,6 +216,35 @@ runtime = AGModelSelect(RegistrySettings(feedback_manager=manager))
 Observation times are stored in Feedback Manager's own `observed_at` field, and record types are
 filtered by its `feedback_type` query, so other records under the same target are never read.
 
+## Tenancy
+
+For a multi-tenant application, pass a tenant-scoped manager from Feedback Manager instead of
+the base manager, one runtime per tenant:
+
+```python
+from feedback_manager import TenantScopeRequest
+
+acme = AGModelSelect(
+    RegistrySettings(feedback_manager=manager.for_tenant(TenantScopeRequest(tenant_id="acme")))
+)
+```
+
+The tenant comes from the manager you pass, never from a selection or outcome request, so a
+request cannot choose another tenant's records:
+
+- **Writes:** Feedback Manager stamps every selection record and outcome with the manager's
+  tenant and rejects an execution context that names another tenant.
+- **Reads:** `load_history` queries only the manager's tenant. Every record returned is checked
+  again; a record from another tenant fails the call with `feedback_unavailable`, so a store that
+  ignores the tenant filter cannot leak records into a ranking.
+- **Retraction:** `retract_outcome` treats another tenant's record as `not_found`.
+- **Isolation:** two tenants may register the same model IDs, versions, deployments, and tasks,
+  and reuse the same idempotency keys; their records never mix.
+- **Unscoped managers:** a base `FeedbackManager` reads and writes only records without a tenant,
+  so it never mixes in tenant records either.
+
+A tenant manager must wrap a base manager that registers `FEEDBACK_TYPES`.
+
 ## Learning with LearnWeave
 
 Selection uses only the exact-task, exact-deployment history described above. Turning outcomes
@@ -172,7 +259,7 @@ from learnweave import LearnWeave
 
 from agmodelselect.learning import OutcomeLearningConfig, outcome_learning
 
-learning = outcome_learning(OutcomeLearningConfig(tenant_id="acme"))
+learning = outcome_learning(OutcomeLearningConfig(tenant_id="default"))
 async with LearnWeave() as learnweave:
     manager.subscribe(
         LearnWeaveFeedbackBridge(
@@ -187,7 +274,9 @@ async with LearnWeave() as learnweave:
 ```
 
 - **Scope:** each outcome becomes an experience in the namespace `agmodelselect:task:<task>` (or
-  `agmodelselect:untasked`) of your tenant, so tasks never share experiences.
+  `agmodelselect:untasked`), so tasks never share experiences. An outcome recorded through a
+  tenant manager is learned in its own tenant; `tenant_id` applies to unscoped outcomes.
+  Subscribe the bridge to a tenant manager to learn from that tenant only.
 - **Structure:** the experience's outcome comes from the record's category; `quality`,
   `confidence`, and `latency_ms` become metrics; and its `subject` is the deployment target,
   `<model id>/<version>/<deployment>/<task>`, so patterns are learned per exact deployment.
@@ -218,10 +307,24 @@ learned = await reader.learned(
 )
 ```
 
-Learned knowledge is not a selection input. It is a statistical association drawn from the same
-outcomes that exact-task history already ranks on, its confidence measures trust in the claim
-rather than a success rate, and outcomes are never transferred to another version. Use it for
-review, reporting, and deciding which deployments to register or retire.
+Learned knowledge is not a selection input in this release. It is a statistical association
+drawn from the same outcomes that exact-task history already ranks on, so feeding both into
+ranking would count each outcome twice; its confidence measures trust in the claim rather than a
+success rate; and outcomes are never transferred to another version. Use it for review,
+reporting, and deciding which deployments to register or retire.
+
+### Responsibilities
+
+![Feedback Manager, LearnWeave, and RetrievalLoom responsibilities](../assets/diagrams/feedback-responsibilities.png)
+
+- **Feedback Manager** is the authoritative store of selection and outcome records, their
+  lifecycle, idempotency, and tenancy, and the only direct evidence selection uses.
+- **LearnWeave** turns outcomes into experiences and owns evidence assessment, knowledge
+  confidence, governance, approval, and temporal reasoning over what was learned.
+- **RetrievalLoom** provides retrieval inside LearnWeave. AGModelSelect neither indexes outcomes
+  nor queries RetrievalLoom, and a retrieval score is not evidence that knowledge is correct.
+- **AGModelSelect** decides eligibility and ranking from profiles, evidence, and exact-task
+  history. It has no learning engine, knowledge store, or vector index of its own.
 
 ## Observability with AGXAI
 

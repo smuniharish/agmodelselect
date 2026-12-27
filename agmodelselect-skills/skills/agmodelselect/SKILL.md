@@ -30,8 +30,10 @@ metadata:
    eligible deployments; never report success just because a selection was made. Reuse an
    `idempotency_key` only to retry the identical report (`OutcomeReceipt.replayed` is then true);
    any changed field is a `conflict`. A custom `FeedbackManager` must register
-   `agmodelselect.FEEDBACK_TYPES`. If `load_history` raises `limit_exceeded`, narrow `keys` or
-   `limit_per_deployment` or raise `max_observations`; it never returns partial history.
+   `agmodelselect.FEEDBACK_TYPES`; for multi-tenant use, pass `manager.for_tenant(...)` to one
+   runtime per tenant. If `load_history` raises `limit_exceeded`, narrow `keys` or
+   `limit_per_deployment` or raise `max_records`; it never returns partial history. Missing
+   history is unknown performance, never a zero score.
 7. To learn from outcomes, the application may subscribe Feedback Manager's
    `LearnWeaveFeedbackBridge` with the resolver and mapper from
    `agmodelselect.learning.outcome_learning(...)`, and read reviewed knowledge with Feedback

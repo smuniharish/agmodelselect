@@ -3,9 +3,12 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
+from hypothesis import given, settings
+from hypothesis.strategies import integers, permutations
 from pydantic import ValidationError
 
 from agmodelselect import (
+    AGModelSelect,
     Capability,
     EvidenceSource,
     FeedbackHistory,
@@ -14,6 +17,7 @@ from agmodelselect import (
     HistoryStatus,
     LLMProfile,
     LLMRequirements,
+    MissingMetricPolicy,
     ModelKey,
     ModelRegistrationRequest,
     ModelSelectionRequest,
@@ -202,8 +206,9 @@ def test_stale_and_future_outcomes_are_excluded(runtime):
     assert result.selected.evaluation.key == FAST
     assert not result.feedback_influenced
     fast, slow = result.selected.feedback, result.alternatives[0].feedback
-    assert (fast.status, fast.excluded_stale, fast.excluded_future) == (HistoryStatus.NONE, 3, 0)
-    assert (slow.status, slow.excluded_stale, slow.excluded_future) == (HistoryStatus.NONE, 0, 3)
+    excluded = HistoryStatus.EXCLUDED
+    assert (fast.status, fast.excluded_stale, fast.excluded_future) == (excluded, 3, 0)
+    assert (slow.status, slow.excluded_stale, slow.excluded_future) == (excluded, 0, 3)
     skewed = _select(
         runtime,
         history,
@@ -263,6 +268,150 @@ def test_history_cannot_override_hard_constraints(runtime):
         "plain": RejectionCode.CAPABILITY,
         "slow": RejectionCode.UNAVAILABLE,
     }
+
+
+POOR = ModelKey(id="poor")
+GOOD = ModelKey(id="good")
+UNKNOWN = ModelKey(id="unknown")
+SPARSE = ModelKey(id="sparse")
+
+
+def _register_unmeasured(runtime, *keys):
+    """Register deployments without latency evidence, so outcomes are their only evidence."""
+    for key in keys:
+        runtime.register(
+            ModelRegistrationRequest(profile=LLMProfile(model_id=key.id, name=key.id), model=key)
+        )
+
+
+def _ranked(result):
+    return [row.evaluation.key for row in (result.selected, *result.alternatives)]
+
+
+def _graded_history(**options):
+    return _history(
+        *(_outcome(POOR, number, success=False) for number in range(3)),
+        *(_outcome(GOOD, number, quality=0.9) for number in range(3, 6)),
+        _outcome(SPARSE, 6, success=False),
+        **options,
+    )
+
+
+@pytest.mark.parametrize("policy", [MissingMetricPolicy.LAST, MissingMetricPolicy.IGNORE])
+def test_missing_history_never_ranks_below_known_poor_history(runtime, policy):
+    _register_unmeasured(runtime, POOR, GOOD, UNKNOWN, SPARSE)
+    result = _select(runtime, _graded_history(), missing_metrics=policy)
+    # Unknown and insufficient history sit at the neutral midpoint, between good and poor.
+    assert _ranked(result) == [GOOD, SPARSE, UNKNOWN, POOR]
+    by_key = {row.evaluation.key: row for row in (result.selected, *result.alternatives)}
+    assert by_key[GOOD].score == pytest.approx(0.9)
+    assert by_key[POOR].score == 0
+    # The midpoint orders, but is never reported as a score.
+    assert by_key[UNKNOWN].score is None
+    assert by_key[SPARSE].score is None
+    assert by_key[UNKNOWN].feedback.status == HistoryStatus.NONE
+    assert by_key[SPARSE].feedback.status == HistoryStatus.INSUFFICIENT
+    assert by_key[UNKNOWN].explanation.endswith("missing history is not poor performance.")
+    assert "Tied with the selected" not in by_key[UNKNOWN].explanation
+    assert by_key[UNKNOWN].explanation.startswith("No scoring dimension is known")
+    assert by_key[SPARSE].explanation.endswith("summed confidence is below min_samples.")
+    assert by_key[POOR].explanation.startswith("Lower weighted score")
+    assert "deployments without usable history are not penalized" in result.explanation
+    assert result.feedback_influenced
+
+
+def test_unknown_history_outranks_known_poor_history_alone(runtime):
+    _register_unmeasured(runtime, POOR, UNKNOWN)
+    result = _select(runtime, _history(*(_outcome(POOR, n, success=False) for n in range(3))))
+    assert _ranked(result) == [UNKNOWN, POOR]
+    assert result.selected.score is None
+    assert result.alternatives[0].explanation.startswith(
+        "Recorded outcomes fall below the neutral midpoint"
+    )
+
+
+def test_all_unknown_or_all_known_history_orders_deterministically(runtime):
+    _register_unmeasured(runtime, UNKNOWN, POOR, GOOD)
+    unknown = _select(runtime, _history())
+    assert _ranked(unknown) == [GOOD, POOR, UNKNOWN]
+    assert {row.score for row in (unknown.selected, *unknown.alternatives)} == {None}
+    assert unknown.alternatives[0].explanation.startswith("Tied with the selected deployment")
+    assert not unknown.feedback_influenced
+    known = _select(
+        runtime,
+        _history(
+            *(_outcome(POOR, n, success=False) for n in range(3)),
+            *(_outcome(GOOD, n, quality=0.6) for n in range(3, 6)),
+            *(_outcome(UNKNOWN, n, quality=0.6) for n in range(6, 9)),
+        ),
+    )
+    # Equal recorded utility ties, then sorts by deployment key.
+    assert _ranked(known) == [GOOD, UNKNOWN, POOR]
+    assert known.alternatives[0].explanation.startswith("Tied with the selected deployment")
+
+
+@pytest.mark.parametrize("policy", [MissingMetricPolicy.LAST, MissingMetricPolicy.IGNORE])
+def test_strategy_evidence_ranks_ahead_of_outcomes_alone(runtime, policy):
+    _register(runtime, fast=(10, {}), slow=(20, {}))
+    _register_unmeasured(runtime, POOR, GOOD, UNKNOWN)
+    history = _history(
+        *(_outcome(FAST, n, quality=0.2) for n in range(3)),
+        *(_outcome(GOOD, n) for n in range(3, 6)),
+        *(_outcome(POOR, n, success=False) for n in range(6, 9)),
+        weight=0.5,
+    )
+    result = _select(runtime, history, missing_metrics=policy)
+    assert _ranked(result) == [FAST, SLOW, GOOD, UNKNOWN, POOR]
+    first_unmeasured = result.alternatives[1].explanation
+    expected = (
+        "Less weighted evidence is known"
+        if policy == MissingMetricPolicy.LAST
+        else "No strategy metric is known; ranked after deployments with known metrics."
+    )
+    assert first_unmeasured.startswith(expected)
+    assert result.alternatives[0].explanation.startswith("Lower weighted score")
+
+
+def test_outcomes_alone_cannot_satisfy_a_reject_missing_metrics_policy(runtime):
+    _register_unmeasured(runtime, POOR, GOOD)
+    result = _select(runtime, _graded_history(), missing_metrics=MissingMetricPolicy.REJECT)
+    assert result.selected is None
+    assert {row.key for row in result.rejected} == {POOR, GOOD}
+    assert all(row.rejections[0].code == RejectionCode.UNKNOWN_METRIC for row in result.rejected)
+
+
+def test_excluded_history_is_reported_distinctly_from_no_history(runtime):
+    _register_unmeasured(runtime, POOR, UNKNOWN)
+    stale = _history(
+        *(_outcome(POOR, n, success=False, age=120) for n in range(3)),
+        max_age=timedelta(hours=1),
+    )
+    result = _select(runtime, stale)
+    assert _ranked(result) == [POOR, UNKNOWN]
+    poor, unknown = result.selected, result.alternatives[0]
+    assert (poor.feedback.status, poor.score) == (HistoryStatus.EXCLUDED, None)
+    assert poor.explanation.endswith("all were older than max_age or future-dated.")
+    assert unknown.feedback.status == HistoryStatus.NONE
+    assert not result.feedback_influenced
+
+
+@settings(max_examples=30, deadline=None)
+@given(order=permutations([POOR, GOOD, UNKNOWN, SPARSE, FAST]), seed=integers(0, 1_000))
+def test_ranking_with_unknown_history_ignores_registration_and_observation_order(order, seed):
+    runtime = AGModelSelect()
+    for key in order:
+        if key == FAST:
+            _register(runtime, fast=(10, {}))
+        else:
+            _register_unmeasured(runtime, key)
+    observations = [
+        *_graded_history().history.observations,
+        *(_outcome(FAST, n, quality=0.1) for n in range(7, 10)),
+    ]
+    random.Random(seed).shuffle(observations)  # noqa: S311 -- reproducible shuffles
+    result = _select(runtime, _history(*observations))
+    assert _ranked(result) == [FAST, GOOD, SPARSE, UNKNOWN, POOR]
+    assert [row.rank for row in (result.selected, *result.alternatives)] == [1, 2, 3, 4, 5]
 
 
 def test_outcome_contracts_validate_consistency():

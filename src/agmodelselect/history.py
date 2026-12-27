@@ -90,9 +90,9 @@ class FeedbackHistory(Contract):
     """An immutable snapshot of outcomes for one task, loaded from Feedback Manager.
 
     Every observation belongs to ``task``; outcomes from other tasks never apply. A snapshot is
-    never truncated: when the request's ``max_observations`` budget would be exceeded, loading
-    fails instead. ``invalid_records`` counts admissible stored records that could not be read
-    as outcomes, such as a malformed payload or a category that contradicts the outcome; they
+    never truncated: when the request's ``max_records`` budget would be exceeded, loading fails
+    instead. ``invalid_records`` counts admissible stored records that could not be read as
+    outcomes, such as a malformed payload or a category that contradicts the outcome; they
     are never used for ranking.
     """
 
@@ -129,11 +129,19 @@ class HistoricalFeedback(Contract):
 
 
 class HistoryStatus(StrEnum):
-    """Whether a deployment's outcome history contributed to its score."""
+    """Whether a deployment's outcome history contributed to its score.
+
+    ``USED`` history reached ``min_samples`` and contributed. ``INSUFFICIENT`` history is
+    admissible but below ``min_samples``. ``NONE`` means no outcome was recorded, and
+    ``EXCLUDED`` that every recorded outcome was older than ``max_age`` or future-dated. Only
+    ``USED`` history affects a score; the others are unknown performance, never poor
+    performance.
+    """
 
     USED = "used"
     INSUFFICIENT = "insufficient"
     NONE = "none"
+    EXCLUDED = "excluded"
 
 
 class FeedbackSummary(Contract):

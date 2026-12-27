@@ -65,8 +65,9 @@ How AGModelSelect addresses each one:
   evidence always give the same answer.
 - **Evidence with freshness.** Record availability, benchmarks and performance observations with
   timestamps and sources, set maximum ages, and admit only trusted evidence.
-- **Learns from outcomes.** Report how each run went; history is scoped to the task and exact
-  model version, weighted by confidence, and ignored until there is enough of it.
+- **Learns from outcomes.** Report how each run went; history is scoped to the tenant, task, and
+  exact model version, weighted by confidence, and ignored until there is enough of it. Missing
+  history is unknown, never a poor score.
 - **AGXAI observability.** Record every decision, its evidence and its alternatives with
   [AGXAI](https://pypi.org/project/agxai/) without changing the result.
 - **Small and typed.** One validated request object per operation, Pydantic v2 contracts, in
@@ -176,7 +177,8 @@ decision = runtime.select(
 ```
 
 See [outcome feedback](https://agmodelselect.readthedocs.io/en/latest/guide/feedback/) for
-confidence, freshness, model versions, idempotency, history limits and cold start.
+confidence, freshness, model versions, idempotency, tenancy, record integrity, history limits
+and cold start.
 
 ### Learn with LearnWeave (opt-in)
 

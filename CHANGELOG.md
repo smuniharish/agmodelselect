@@ -23,7 +23,9 @@ First public release.
   context and output budgets, cost, latency, concurrency, availability, generation bounds
   (`GenerationRequirements`), knowledge cutoff, allow and deny lists, approved versions, data
   classification, location, and `CustomPolicy`. Unknown, stale, or future-dated evidence never
-  satisfies a hard limit, and a profile declared `unavailable` is always excluded.
+  satisfies a hard limit, and a profile declared `unavailable` is always excluded. Pricing applies
+  only from its `effective_date` (UTC); before then, cost is unknown
+  (`CostStatus.pricing_not_effective`).
 - Eligible deployments are ranked by the `quality_first`, `cost_first`, `latency_first`,
   `balanced`, `capability_first`, or `weighted` strategy. Results list score contributions,
   rejected candidates with reasons, missing evidence, and `DecisionEvidence`; identical requests
@@ -40,10 +42,17 @@ First public release.
   `FEEDBACK_TYPES` registers both record types with Feedback Manager, which then validates their
   payloads, keeps redaction policies from altering them, and treats an idempotency key reused with
   any changed field as a `conflict`; `OutcomeReceipt` and `SelectionRecord` report whether a
-  submission was a replay. History filters out withdrawn records in the store query before
-  applying `limit_per_deployment`, reads deployments with grouped queries of up to 1,000, skips
-  malformed and category-contradicting records, and fails with `limit_exceeded` instead of
-  truncating when it would exceed `max_observations`.
+  submission was a replay. Every stored selection and outcome record is checked against the
+  submission, envelope and payload, before it is reported as stored. History filters out withdrawn
+  records in the store query before applying `limit_per_deployment`, reads deployments with
+  grouped queries of up to 1,000, skips and counts invalid records, and reads a deployment again
+  with a larger limit so invalid records never displace older valid ones. `max_records` bounds
+  every record read, and loading fails with `limit_exceeded` instead of returning partial history.
+  Missing, insufficient, or excluded (`HistoryStatus.excluded`) history is unknown performance,
+  never a zero score.
+- `RegistrySettings.feedback_manager` accepts a tenant-scoped manager from
+  `FeedbackManager.for_tenant`. Records are written, read, and retracted only within its tenant; a
+  base manager uses only records without a tenant.
 - `agmodelselect.learning.outcome_learning` configures Feedback Manager's template scope resolver
   and structured mapper so its LearnWeave bridge turns outcomes into task-scoped,
   provenance-bearing experiences learned per deployment, readable with Feedback Manager's

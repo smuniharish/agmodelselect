@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Annotated, Self
 
 from feedback_manager import FeedbackManager
+from feedback_manager.api.scoped import TenantFeedbackManager
 from pydantic import ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
@@ -136,10 +137,13 @@ class RegistrySettings(Contract):
     bounds each deployment's retained history; when it is exceeded, the records with the
     oldest observation times are dropped. High-volume raw telemetry belongs in an external
     observability system. ``evidence_admission`` vets every evidence batch before storage.
-    ``feedback_manager`` receives selection decisions and execution outcomes; its
-    ``FeedbackManagerConfig.feedback_types`` must include `FEEDBACK_TYPES`, or
-    ``AGModelSelect`` refuses it with ``invalid_contract``. When omitted, a new in-memory
-    ``FeedbackManager`` with those types is used.
+    ``feedback_manager`` receives selection decisions and execution outcomes: a
+    ``FeedbackManager``, or a ``TenantFeedbackManager`` from ``FeedbackManager.for_tenant`` to
+    keep a tenant's feedback isolated. Its ``FeedbackManagerConfig.feedback_types`` must
+    include `FEEDBACK_TYPES`, or ``AGModelSelect`` refuses it with ``invalid_contract``. A
+    ``FeedbackManager`` reads and writes only records without a tenant; a tenant manager only
+    its tenant's records. When omitted, a new in-memory ``FeedbackManager`` with those types is
+    used.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -147,6 +151,6 @@ class RegistrySettings(Contract):
     max_models: Annotated[int, Field(strict=True, ge=1, le=1_000_000)] = 10_000
     max_evidence_records: Annotated[int, Field(strict=True, ge=1, le=1_000_000)] = 1_000
     evidence_admission: EvidenceAdmissionPolicy | None = None
-    feedback_manager: SkipJsonSchema[FeedbackManager | None] = Field(
+    feedback_manager: SkipJsonSchema[FeedbackManager | TenantFeedbackManager | None] = Field(
         default=None, exclude=True, repr=False
     )
