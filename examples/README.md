@@ -2,7 +2,7 @@
 
 | Example | Demonstrates |
 | --- | --- |
-| [quickstart.py](quickstart.py) | Register and select an existing model under capability and context constraints |
+| [quickstart.py](quickstart.py) | Choose between two existing models under capability and context constraints, with rejection reasons |
 | [model_references.py](model_references.py) | Composition and ABC registration with mock LangChain, Agno, CrewAI, and custom objects |
 | [outcome_feedback.py](outcome_feedback.py) | Record a selection, report execution outcomes, and rank by that history |
 

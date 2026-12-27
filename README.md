@@ -45,7 +45,7 @@ How AGModelSelect addresses each one:
 
 | Problem | What AGModelSelect does |
 | --- | --- |
-| Limits checked too late | Capabilities, modalities, context, output tokens, cost, latency and concurrency are checked against the profile before anything runs |
+| Limits checked too late | Capabilities, modalities, context, output tokens, generation settings, knowledge cutoff, cost, latency and concurrency are checked against the profile before anything runs |
 | Implicit policy | Allow and deny lists, approved versions, data classifications, location rules and custom policies are hard constraints, and every rejection names its reason |
 | Guessed unknowns | Unknown, stale or future-dated evidence never satisfies a hard limit, and ranking reports what was missing |
 | Lost experience | Reported execution outcomes, stored by [Feedback Manager](https://pypi.org/project/feedback-manager/), rank later selections for the same task and model version |

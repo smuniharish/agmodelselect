@@ -2,11 +2,16 @@
 
 ![Selection pipeline](../assets/diagrams/selection-pipeline.png)
 
+Every deployment is checked before anything is ranked. `LLMRequirements` describes the task:
+capabilities, modalities, [context and output tokens](evaluation.md#context-and-output),
+[generation settings](evaluation.md#generation-settings), `min_knowledge_cutoff`, and
+[`required_concurrency`](evaluation.md#concurrency). `ModelFilter` narrows the pool by provider,
+group, tag, or lifecycle (see [discovery](discovery.md)).
+
 Specify `SelectionConstraints` for hard rules: estimated cost, P95 latency, minimum benchmark
 quality, availability, allowed or denied model IDs, approved versions, allowed data classifications,
-location, local or on-premises deployment, and evidence freshness (see
-[freshness](evidence.md#freshness)). `LLMRequirements.required_concurrency` adds a
-[capacity check](evaluation.md#concurrency). Set `LLMRequirements.data_classification` to check
+location, local or on-premises deployment, accepted metric sources, and evidence freshness (see
+[freshness](evidence.md#freshness)). Set `LLMRequirements.data_classification` to check
 the requested classification against deployment permissions. Deny rules still apply if a model
 appears in an allowlist. Disabled and explicitly unavailable deployments never qualify; require
 confirmed availability to also exclude unknown and degraded deployments. Otherwise unknown
@@ -32,6 +37,13 @@ utility of 1. Lower cost and latency score higher. `last` ranks by known weight 
 `ignore` compares scores using only known dimensions, and `reject` rules out a candidate if a
 weighted metric is unknown. A score of `None` means no scoring dimension was known. Ties use
 model ID, version, then deployment. None of these policies bypass a hard check.
+
+Pass `ModelSelectionRequest(history=HistoricalFeedback(...))` to add a `historical_feedback`
+dimension built from [reported execution outcomes](feedback.md) for the same task and exact
+deployment key. Its `weight` is relative to the strategy's weights, and history is scored only
+once its summed confidence reaches `min_samples`. It reorders eligible deployments and never
+changes eligibility; `feedback_influenced` on the result says whether it changed the ranking.
+Without history, selection uses only profiles and evidence.
 
 The result includes the applied strategy, weights, constraints, custom policy ID, and the
 `evaluated_at` time used for freshness, with each

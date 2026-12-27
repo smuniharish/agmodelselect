@@ -95,6 +95,7 @@ The values above are illustrative; record your own deployment's facts. A benchma
 `metadata` rejects keys such as `api_key` and `password`.
 
 ## Lifecycle
+
 Registration rejects duplicates and fails with `limit_exceeded` once
 `RegistrySettings.max_models` deployments (default 10,000) are registered. Each record carries a
 `revision` that starts at 1 and increments on every update; evidence appends do not change it.

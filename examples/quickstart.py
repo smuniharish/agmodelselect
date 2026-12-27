@@ -1,4 +1,4 @@
-"""Select an existing model; the application retains ownership of invocation."""
+"""Select between two existing models; the application keeps calling the one returned."""
 
 from agmodelselect import (
     AGModelSelect,
@@ -7,40 +7,50 @@ from agmodelselect import (
     LLMRequirements,
     ModelRegistrationRequest,
     ModelSelectionRequest,
-    SelectionConstraints,
     TokenEstimate,
 )
 
 
 def main() -> None:
+    fast_llm, reasoning_llm = object(), object()  # Replace with your existing models or clients.
+
     runtime = AGModelSelect()
-    existing_model = object()  # Replace with the application's actual LLM instance.
+    runtime.register(
+        ModelRegistrationRequest(
+            profile=LLMProfile(
+                model_id="fast", name="Fast", context_window=8_000, max_output_tokens=2_000
+            ),
+            model=fast_llm,
+        )
+    )
     runtime.register(
         ModelRegistrationRequest(
             profile=LLMProfile(
                 model_id="reasoner",
-                name="Local reasoning deployment",
-                deployment="production",
+                name="Reasoner",
+                context_window=128_000,
+                max_output_tokens=8_000,
                 capabilities=(Capability(id="reasoning"),),
-                context_window=32_000,
-                max_output_tokens=2_000,
             ),
-            model=existing_model,
+            model=reasoning_llm,
         )
     )
+
     decision = runtime.select(
         ModelSelectionRequest(
-            task="reasoning",
+            task="contract-review",
             requirements=LLMRequirements(
-                capabilities={"reasoning"},
-                tokens=TokenEstimate(input_tokens=2_000, output_tokens=500),
+                capabilities=frozenset({"reasoning"}),
+                tokens=TokenEstimate(input_tokens=20_000, output_tokens=1_000),
             ),
-            constraints=SelectionConstraints(allowed_model_ids={"reasoner"}),
         )
     )
-    if decision.selected is None or decision.selected.model is not existing_model:
+
+    if decision.selected is None or decision.selected.model is not reasoning_llm:
         raise RuntimeError("The original eligible model was not selected")
-    print(decision.selected.key.id)
+    print("selected:", decision.selected.key.id)
+    for rejected in decision.rejected:
+        print("rejected:", rejected.key.id, [reason.code.value for reason in rejected.rejections])
 
 
 if __name__ == "__main__":

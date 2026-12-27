@@ -11,7 +11,8 @@ def test_examples_return_original_references(capsys):
     model_references.main()
     asyncio.run(outcome_feedback.main())
     assert capsys.readouterr().out.splitlines() == [
-        "reasoner",
+        "selected: reasoner",
+        "rejected: fast ['missing_capability', 'metric_limit']",
         "langchain-like",
         "agno-like",
         "crewai-like",

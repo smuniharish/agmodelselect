@@ -1,4 +1,4 @@
-# Evaluation: capacity and cost
+# Evaluation: capacity, configuration, and cost
 
 Use `evaluate(ModelEvaluationRequest(key=..., ...))` to see checks and evidence for a single
 deployment. Discovery and selection use the same evaluator.
@@ -78,8 +78,8 @@ admitted by `metric_sources`. The deployment limit always takes precedence over 
 | Capacity | Result |
 | --- | --- |
 | At least `required_concurrency` | `passed` |
-| Below `required_concurrency` | `failed`, with rejection `metric_limit` |
-| Unknown | `failed`, with rejection `unknown_metric`, or `stale_evidence` / `future_evidence` when only unusable evidence exists |
+| Below `required_concurrency` | `rejected`, with rejection `metric_limit` |
+| Unknown | `rejected`, with rejection `unknown_metric`, or `stale_evidence` / `future_evidence` when only unusable evidence exists |
 
 Unknown capacity is never treated as unlimited or as zero. Every rejection uses the field
 `required_concurrency`. `DecisionEvidence.concurrency` reports the requested value, the capacity,
