@@ -8,7 +8,7 @@
   supplied metadata only if the policy explicitly needs it. Return `False` to reject a deployment.
   Exceptions from trusted callbacks propagate to the application; they are not treated as approvals.
 - **Integrate external systems:** Send `decision.model_dump(mode="json")` to your own audit layer,
-  or record it with the optional [AGXAI recorder](feedback.md#observability-with-agxai). Report
+  or record it with the [AGXAI recorder](feedback.md#observability-with-agxai). Report
   execution results as [outcome feedback](feedback.md), and submit externally evaluated quality as
   `BenchmarkEvidence`. Configure Feedback Manager itself, for example its store or LearnWeave
   bridge, and pass it in `RegistrySettings(feedback_manager=...)`.

@@ -67,7 +67,7 @@ How AGModelSelect addresses each one:
   timestamps and sources, set maximum ages, and admit only trusted evidence.
 - **Learns from outcomes.** Report how each run went; history is scoped to the task and exact
   model version, weighted by confidence, and ignored until there is enough of it.
-- **Optional AGXAI observability.** Record every decision, its evidence and its alternatives with
+- **AGXAI observability.** Record every decision, its evidence and its alternatives with
   [AGXAI](https://pypi.org/project/agxai/) without changing the result.
 - **Small and typed.** One validated request object per operation, Pydantic v2 contracts, in
   memory by default, tested on Python 3.12 to 3.14 with 100% statement and branch coverage.
@@ -75,9 +75,10 @@ How AGModelSelect addresses each one:
 ## Installation
 
 ```bash
-pip install agmodelselect                   # core
-pip install "agmodelselect[observability]"  # with AGXAI decision recording
+pip install agmodelselect
 ```
+
+Feedback Manager and AGXAI are installed with it; no provider SDK or agent framework is.
 
 ## Quickstart
 
@@ -179,7 +180,7 @@ confidence, freshness, model versions and cold start.
 
 ### Record decisions with AGXAI
 
-With the `observability` extra, record a finished decision in an active AGXAI run:
+Record a finished decision in an active AGXAI run:
 
 ```python
 from agmodelselect.observability import AGXAISelectionRecorder, SelectionTraceRequest

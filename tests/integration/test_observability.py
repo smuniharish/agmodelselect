@@ -1,6 +1,4 @@
 import asyncio
-import importlib
-import sys
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -120,10 +118,3 @@ def test_recording_failures_propagate():
     recorder = AGXAISelectionRecorder(XAIRuntime())
     with pytest.raises(RuntimeError):
         asyncio.run(recorder.record(SelectionTraceRequest(result=result)))
-
-
-def test_missing_agxai_reports_the_extra(monkeypatch):
-    monkeypatch.setitem(sys.modules, "agxai", None)
-    monkeypatch.delitem(sys.modules, "agmodelselect.observability")
-    with pytest.raises(ImportError, match=r"agmodelselect\[observability\]"):
-        importlib.import_module("agmodelselect.observability")

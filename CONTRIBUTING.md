@@ -4,8 +4,8 @@ Thank you for improving AGModelSelect. Contributions should keep its focus: a
 model registry and selection layer for LLM applications, not an agent
 framework, a provider SDK, or a model gateway.
 
-Keep selection framework-neutral. Pydantic and Feedback Manager are the only direct runtime
-dependencies, and the core never imports the optional AGXAI integration. Model objects
+Keep selection framework-neutral. Pydantic, Feedback Manager and AGXAI are the only direct runtime
+dependencies, and selection never imports AGXAI; only `agmodelselect.observability` does. Model objects
 are opaque, and only the application invokes them. Extend selection using profiles, explicit
 policies, and external evidence.
 

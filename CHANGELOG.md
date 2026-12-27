@@ -37,8 +37,8 @@ First public release.
   went, `retract_outcome` withdraws a report, and `load_history` returns a `FeedbackHistory`
   snapshot. Passed to `select`, it adds a confidence-weighted ranking component scoped to the same
   task and exact model version, and never makes an excluded deployment eligible.
-- The optional `observability` extra adds `AGXAISelectionRecorder`, which records finished
-  decisions, their evidence, and their alternatives with AGXAI without changing the result.
+- `AGXAISelectionRecorder` (in `agmodelselect.observability`) records finished decisions, their
+  evidence, and their alternatives with AGXAI, a required dependency, without changing the result.
 - Registry writes support compare-and-swap through `expected_revision`, and `RegistrySettings`
   bounds the number of models and stored evidence records.
 - The `agmodelselect` and `agmodelselect-extend` Agent Skills, runnable examples, and the

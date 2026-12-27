@@ -33,6 +33,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
+  "agxai>=2.0.2,<3",
   "feedback-manager>=0.4.1,<0.5",
   "pydantic>=2.14.4,<3",
 ]
@@ -43,9 +44,6 @@ Documentation = "https://agmodelselect.readthedocs.io/"
 Changelog = "https://github.com/smuniharish/agmodelselect/blob/main/CHANGELOG.md"
 Issues = "https://github.com/smuniharish/agmodelselect/issues"
 Repository = "https://github.com/smuniharish/agmodelselect"
-
-[project.optional-dependencies]
-observability = ["agxai>=2.0.2,<3"]
 
 [dependency-groups]
 test = [

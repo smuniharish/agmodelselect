@@ -109,11 +109,8 @@ use of history is the transparent, confidence-weighted average described above.
 
 ## Observability with AGXAI
 
-Install the optional extra to record decisions with [AGXAI](https://pypi.org/project/agxai/):
-
-```bash
-pip install "agmodelselect[observability]"
-```
+[AGXAI](https://pypi.org/project/agxai/) is installed with AGModelSelect; record decisions in an
+active AGXAI run with the recorder:
 
 ```python
 from agmodelselect.observability import AGXAISelectionRecorder, SelectionTraceRequest
@@ -126,4 +123,5 @@ with xai_runtime.activate_run(run):
 The recorder adds one evidence item per ranked or rejected candidate (rank, score contributions,
 history summary, freshness, and rejection reasons) and a routing decision that references them. It
 only reads the finished result, so it cannot change eligibility or ranking. AGXAI errors propagate
-to the caller. The core package never imports `agmodelselect.observability`.
+to the caller. `import agmodelselect` does not load `agmodelselect.observability`, so AGXAI is
+imported only when you record decisions.

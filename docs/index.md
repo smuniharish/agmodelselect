@@ -25,7 +25,7 @@ provider.
 
 **Getting started**
 
-- [Installation](getting-started/installation.md): install the package and the optional AGXAI extra.
+- [Installation](getting-started/installation.md): install the package and check its dependencies.
 - [Quickstart](getting-started/quickstart.md): register two deployments and select one.
 
 **User guide**

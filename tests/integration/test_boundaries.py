@@ -82,7 +82,7 @@ dependencies = sorted(importlib.metadata.requires('agmodelselect'))
 assert [item.split('>')[0].strip() for item in dependencies] == [
     'agxai', 'feedback-manager', 'pydantic'
 ], dependencies
-assert dependencies[0].replace('"', "'").endswith("extra == 'observability'"), dependencies
+assert not any(';' in item for item in dependencies), dependencies
 """
     result = subprocess.run(  # noqa: S603 -- fixed script and current interpreter
         [sys.executable, "-c", code], capture_output=True, text=True, check=False

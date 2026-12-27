@@ -1,25 +1,19 @@
-"""Optional AGXAI observability for selection decisions.
+"""Record selection decisions with AGXAI.
 
-Install with ``pip install "agmodelselect[observability]"``. Nothing in the core imports this
-module. The recorder only reads a finished, immutable selection result, so it cannot change
-eligibility, ranking, or the selected model.
+AGXAI is installed with the package. Importing ``agmodelselect`` does not load this module, so
+AGXAI is imported only when decisions are recorded. The recorder only reads a finished,
+immutable selection result, so it cannot change eligibility, ranking, or the selected model.
 """
 
-try:
-    from agxai import (
-        Decision,
-        DecisionFactorInput,
-        DecisionInput,
-        DecisionType,
-        EvidenceInput,
-        SourceReferenceInput,
-        XAIRuntime,
-    )
-except ImportError as error:
-    raise ImportError(
-        "AGXAI observability requires the optional extra: "
-        'pip install "agmodelselect[observability]"'
-    ) from error
+from agxai import (
+    Decision,
+    DecisionFactorInput,
+    DecisionInput,
+    DecisionType,
+    EvidenceInput,
+    SourceReferenceInput,
+    XAIRuntime,
+)
 
 from ._types import Contract
 from .contracts import CandidateScore, ModelEvaluationResult, ModelSelectionResult

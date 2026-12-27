@@ -33,7 +33,7 @@ Each runtime operation takes exactly one request. The public types below are imp
 ::: agmodelselect.history
 ::: agmodelselect.feedback
 
-## Observability (optional extra)
+## Observability
 
 ::: agmodelselect.observability
 

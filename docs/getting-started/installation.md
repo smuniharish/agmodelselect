@@ -23,26 +23,17 @@ AGModelSelect supports Python 3.12 to 3.14.
 No provider account, API key, or database is required. Your application installs and configures
 its own frameworks and provider SDKs; AGModelSelect never imports them.
 
-## Optional extras
-
-| Extra | Installs | Use it for |
-| --- | --- | --- |
-| `observability` | [`agxai`](https://pypi.org/project/agxai/) | Recording selection decisions with the [AGXAI recorder](../guide/feedback.md#observability-with-agxai) |
-
-```bash
-pip install "agmodelselect[observability]"
-```
-
 ## Dependencies
 
 | Package | Version | Why |
 | --- | --- | --- |
+| [`agxai`](https://pypi.org/project/agxai/) | `>=2.0.2,<3` | Recording selection decisions with the [AGXAI recorder](../guide/feedback.md#observability-with-agxai); Feedback Manager requires it too |
 | [`feedback-manager`](https://pypi.org/project/feedback-manager/) | `>=0.4.1,<0.5` | Stores selection decisions and execution outcomes for [outcome feedback](../guide/feedback.md); in memory by default |
 | [`pydantic`](https://pypi.org/project/pydantic/) | `>=2.14.4,<3` | Validated, immutable request and response contracts |
 
-Feedback Manager itself depends on AGXAI and LearnWeave, which brings in RetrievalLoom, so they are
-installed either way. Importing `agmodelselect` loads none of them; only
-`agmodelselect.observability` imports AGXAI, and the extra declares that requirement.
+Feedback Manager also depends on LearnWeave, which brings in RetrievalLoom, so those are
+installed too. AGModelSelect never imports LearnWeave or RetrievalLoom, and `import agmodelselect`
+does not load AGXAI; only `agmodelselect.observability` imports it.
 
 ## Verify the installation
 

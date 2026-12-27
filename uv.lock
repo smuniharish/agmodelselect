@@ -12,13 +12,9 @@ name = "agmodelselect"
 version = "0.2.0"
 source = { editable = "." }
 dependencies = [
+    { name = "agxai" },
     { name = "feedback-manager" },
     { name = "pydantic" },
-]
-
-[package.optional-dependencies]
-observability = [
-    { name = "agxai" },
 ]
 
 [package.dev-dependencies]
@@ -50,11 +46,10 @@ types = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agxai", marker = "extra == 'observability'", specifier = ">=2.0.2,<3" },
+    { name = "agxai", specifier = ">=2.0.2,<3" },
     { name = "feedback-manager", specifier = ">=0.4.1,<0.5" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },
 ]
-provides-extras = ["observability"]
 
 [package.metadata.requires-dev]
 dev = [
