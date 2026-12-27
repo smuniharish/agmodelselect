@@ -176,7 +176,14 @@ decision = runtime.select(
 ```
 
 See [outcome feedback](https://agmodelselect.readthedocs.io/en/latest/guide/feedback/) for
-confidence, freshness, model versions and cold start.
+confidence, freshness, model versions, idempotency, history limits and cold start.
+
+### Learn with LearnWeave (opt-in)
+
+Subscribe Feedback Manager's LearnWeave bridge with `OutcomeScopeResolver` and
+`OutcomeExperienceMapper` from `agmodelselect.learning` to turn outcomes into task-scoped
+LearnWeave experiences. It is never automatic, and nothing learned changes selection; see
+[learning with LearnWeave](https://agmodelselect.readthedocs.io/en/latest/guide/feedback/#learning-with-learnweave).
 
 ### Record decisions with AGXAI
 

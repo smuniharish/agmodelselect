@@ -27,6 +27,12 @@ metadata:
 6. After the application runs the selected model, `await report_outcome(...)` with the exact key,
    task, outcome, and observation time. Load history with `await load_history(...)` and pass it as
    `ModelSelectionRequest(history=HistoricalFeedback(history=...))`. History only reorders
-   eligible deployments; never report success just because a selection was made.
+   eligible deployments; never report success just because a selection was made. Reuse an
+   `idempotency_key` only to retry the identical report; a different report with the same key is a
+   `conflict`. If `load_history` raises `limit_exceeded`, narrow `keys` or `limit_per_deployment`
+   or raise `max_observations`; it never returns partial history.
+7. To learn from outcomes, the application may subscribe Feedback Manager's
+   `LearnWeaveFeedbackBridge` with `agmodelselect.learning.OutcomeScopeResolver` and
+   `OutcomeExperienceMapper`. This is opt-in and never changes eligibility or ranking.
 
 See the [user guide](https://agmodelselect.readthedocs.io/en/latest/guide/) for request contracts.

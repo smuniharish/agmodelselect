@@ -32,8 +32,13 @@ its own frameworks and provider SDKs; AGModelSelect never imports them.
 | [`pydantic`](https://pypi.org/project/pydantic/) | `>=2.14.4,<3` | Validated, immutable request and response contracts |
 
 Feedback Manager also depends on LearnWeave, which brings in RetrievalLoom, so those are
-installed too. AGModelSelect never imports LearnWeave or RetrievalLoom, and `import agmodelselect`
-does not load AGXAI; only `agmodelselect.observability` imports it.
+installed too. `import agmodelselect` loads none of LearnWeave, RetrievalLoom, or AGXAI: only the
+opt-in modules `agmodelselect.learning` (the [LearnWeave bridge](../guide/feedback.md#learning-with-learnweave))
+and `agmodelselect.observability` (the AGXAI recorder) import them.
+
+AGXAI is a required dependency because Feedback Manager 0.4 requires it unconditionally, so it
+would be installed in any case. It can become optional only after Feedback Manager moves AGXAI
+behind an extra of its own.
 
 ## Verify the installation
 

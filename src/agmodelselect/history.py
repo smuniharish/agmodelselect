@@ -51,7 +51,9 @@ class OutcomeReportRequest(_Outcome):
     ``quality`` grades a successful execution; a failure has no quality and counts as zero.
     ``latency_ms`` and ``cost`` are retained for provenance and downstream learning; ranking
     uses only the outcome and quality. ``selection_id`` links the outcome to a recorded
-    selection. Reusing an ``idempotency_key`` returns the outcome stored with it.
+    selection. Reusing an ``idempotency_key`` for the same deployment, task, outcome, and
+    source returns the outcome stored with it, even if ``observed_at`` was regenerated for the
+    retry; reusing it for anything else fails with ``conflict``.
     """
 
     idempotency_key: Identifier | None = None
@@ -73,8 +75,11 @@ class OutcomeObservation(_Outcome):
 class FeedbackHistory(Contract):
     """An immutable snapshot of outcomes for one task, loaded from Feedback Manager.
 
-    Every observation belongs to ``task``; outcomes from other tasks never apply.
-    ``invalid_records`` counts stored records that could not be read as outcomes.
+    Every observation belongs to ``task``; outcomes from other tasks never apply. A snapshot is
+    never truncated: when the request's ``max_observations`` budget would be exceeded, loading
+    fails instead. ``invalid_records`` counts admissible stored records that could not be read
+    as outcomes, such as a malformed payload or a category that contradicts the outcome; they
+    are never used for ranking.
     """
 
     task: Identifier | None

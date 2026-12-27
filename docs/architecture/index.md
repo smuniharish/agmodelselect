@@ -22,8 +22,10 @@ Outcome feedback flows through Feedback Manager rather than the registry. The ap
 how executions went; `load_history` turns those records into an immutable snapshot that selection
 uses as one more ranking input among eligible deployments. Selection itself performs no I/O, so a
 request and snapshot always produce the same decision. The `agmodelselect.observability` module
-records finished decisions with AGXAI; it is imported only when used, so selection never loads
-AGXAI.
+records finished decisions with AGXAI, and the `agmodelselect.learning` module lets an
+application subscribe Feedback Manager's LearnWeave bridge to turn outcomes into task-scoped
+experiences. Both are imported only when used and only observe, so selection never loads AGXAI or
+LearnWeave and learned knowledge never feeds back into eligibility or ranking.
 
 The registry is in-memory by design. External persistence, paid API access, streaming orchestration,
 and training are not runtime responsibilities.
