@@ -18,7 +18,7 @@ body:
     attributes:
       label: AGModelSelect version
       description: Output of `python -c "import importlib.metadata as m; print(m.version('agmodelselect'))"`.
-      placeholder: "0.2.0"
+      placeholder: "0.1.0"
     validations:
       required: true
 

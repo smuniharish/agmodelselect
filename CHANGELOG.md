@@ -3,7 +3,7 @@
 All notable changes are listed here. The project follows
 [semantic versioning](https://semver.org/).
 
-## 0.2.0
+## 0.1.0
 
 First public release.
 

@@ -2,7 +2,7 @@
 name: agmodelselect
 description: Register existing LLM deployments, discover and evaluate candidates, select models using hard constraints and ranking preferences, record external model evidence, and rank by reported execution outcomes with AGModelSelect.
 metadata:
-  version: "0.2.0"
+  version: "0.1.0"
 ---
 
 # AGModelSelect
