@@ -36,10 +36,6 @@ installed too. `import agmodelselect` loads none of LearnWeave, RetrievalLoom, o
 opt-in modules `agmodelselect.learning` (the [LearnWeave bridge](../guide/feedback.md#learning-with-learnweave))
 and `agmodelselect.observability` (the AGXAI recorder) import them.
 
-AGXAI is a required dependency because Feedback Manager 0.4 requires it unconditionally, so it
-would be installed in any case. It can become optional only after Feedback Manager moves AGXAI
-behind an extra of its own.
-
 ## Verify the installation
 
 ```bash
