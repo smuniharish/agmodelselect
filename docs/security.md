@@ -131,9 +131,11 @@ which `CandidateScore.feedback` reports for every score it influenced.
   per-deployment limit so they cannot displace valid outcomes. Records that do not parse as
   outcomes for the queried key and task, or whose Feedback Manager category contradicts the
   outcome, are skipped and counted, not repaired.
-- A reused idempotency key returns the stored record only for the same logical report or
-  decision; anything else is a `conflict`. Selection records that storage policies altered are
-  rejected with `feedback_rejected`, and error messages never echo stored payloads.
+- A reused idempotency key returns the stored record only when every field except the
+  observation time matches; anything else is a `conflict`. `FEEDBACK_TYPES` makes Feedback
+  Manager reject malformed records and any redaction that adds, removes, or changes a payload
+  field, with `feedback_rejected`; a store that returns a different record is rejected too.
+  Error messages never echo stored payloads.
 - `load_history` is bounded by `max_observations` and fails with `limit_exceeded` rather than
   returning a partial snapshot as if it were complete.
 - Store failures raise `feedback_unavailable`; they are never treated as empty history or as a

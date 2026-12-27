@@ -28,7 +28,7 @@ its own frameworks and provider SDKs; AGModelSelect never imports them.
 | Package | Version | Why |
 | --- | --- | --- |
 | [`agxai`](https://pypi.org/project/agxai/) | `>=2.0.2,<3` | Recording selection decisions with the [AGXAI recorder](../guide/feedback.md#observability-with-agxai); Feedback Manager requires it too |
-| [`feedback-manager`](https://pypi.org/project/feedback-manager/) | `>=0.4.1,<0.5` | Stores selection decisions and execution outcomes for [outcome feedback](../guide/feedback.md); in memory by default |
+| [`feedback-manager`](https://pypi.org/project/feedback-manager/) | `>=0.4.2,<0.5` | Stores selection decisions and execution outcomes for [outcome feedback](../guide/feedback.md); in memory by default |
 | [`pydantic`](https://pypi.org/project/pydantic/) | `>=2.14.4,<3` | Validated, immutable request and response contracts |
 
 `import agmodelselect` loads neither LearnWeave nor AGXAI: only the

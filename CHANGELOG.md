@@ -36,15 +36,18 @@ First public release.
   `record_selection` stores a decision, `report_outcome` stores how the application's execution
   went, `retract_outcome` withdraws a report, and `load_history` returns a `FeedbackHistory`
   snapshot. Passed to `select`, it adds a confidence-weighted ranking component scoped to the same
-  task and exact model version, and never makes an excluded deployment eligible. History skips
-  withdrawn, malformed, and category-contradicting records before applying
-  `limit_per_deployment`, and fails with `limit_exceeded` instead of truncating when it would
-  exceed `max_observations`. A reused idempotency key returns the stored record only for the same
-  logical report or decision; otherwise it is a `conflict`. Selection records altered in storage,
-  for example by a redaction policy, are rejected.
-- `agmodelselect.learning` lets applications opt in to Feedback Manager's LearnWeave bridge:
-  `OutcomeScopeResolver` and `OutcomeExperienceMapper` turn valid outcomes into task-scoped,
-  provenance-bearing LearnWeave experiences. Nothing learned flows back into selection.
+  task and exact model version, and never makes an excluded deployment eligible.
+  `FEEDBACK_TYPES` registers both record types with Feedback Manager, which then validates their
+  payloads, keeps redaction policies from altering them, and treats an idempotency key reused with
+  any changed field as a `conflict`; `OutcomeReceipt` and `SelectionRecord` report whether a
+  submission was a replay. History filters out withdrawn records in the store query before
+  applying `limit_per_deployment`, reads deployments with grouped queries of up to 1,000, skips
+  malformed and category-contradicting records, and fails with `limit_exceeded` instead of
+  truncating when it would exceed `max_observations`.
+- `agmodelselect.learning.outcome_learning` configures Feedback Manager's template scope resolver
+  and structured mapper so its LearnWeave bridge turns outcomes into task-scoped,
+  provenance-bearing experiences learned per deployment, readable with Feedback Manager's
+  `LearnedKnowledgeReader`. Nothing learned flows back into selection.
 - `AGXAISelectionRecorder` (in `agmodelselect.observability`) records finished decisions, their
   evidence, and their alternatives with AGXAI, a required dependency, without changing the result.
 - Registry writes support compare-and-swap through `expected_revision`, and `RegistrySettings`

@@ -21,13 +21,14 @@ class ExecutionOutcome(StrEnum):
     FAILURE = "failure"
 
 
-class _Outcome(Contract):
+class _OutcomePayload(Contract):
+    """The outcome fields Feedback Manager stores as the payload of an outcome record."""
+
     key: ModelKey
     task: Identifier | None = None
     outcome: ExecutionOutcome
     quality: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)] | None = None
     confidence: Confidence = 1
-    observed_at: UtcDatetime
     source: Identifier = "application"
     selection_id: UUID | None = None
     latency_ms: NonNegative | None = None
@@ -44,24 +45,26 @@ class _Outcome(Contract):
         return self
 
 
-class OutcomeReportRequest(_Outcome):
+class OutcomeReportRequest(_OutcomePayload):
     """Report how an execution of a selected deployment actually went.
 
     The application executes the model; AGModelSelect only records what it reports.
     ``quality`` grades a successful execution; a failure has no quality and counts as zero.
     ``latency_ms`` and ``cost`` are retained for provenance and downstream learning; ranking
     uses only the outcome and quality. ``selection_id`` links the outcome to a recorded
-    selection. Reusing an ``idempotency_key`` for the same deployment, task, outcome, and
-    source returns the outcome stored with it, even if ``observed_at`` was regenerated for the
-    retry; reusing it for anything else fails with ``conflict``.
+    selection. Reusing an ``idempotency_key`` with exactly the same report returns the outcome
+    stored with it, even if ``observed_at`` was regenerated for the retry; reusing it with any
+    other field changed, or for a selection record, fails with ``conflict``.
     """
 
+    observed_at: UtcDatetime
     idempotency_key: Identifier | None = None
 
 
-class OutcomeObservation(_Outcome):
+class OutcomeObservation(_OutcomePayload):
     """One reported execution outcome as stored by Feedback Manager under ``feedback_id``."""
 
+    observed_at: UtcDatetime
     feedback_id: UUID
 
     @property
@@ -70,6 +73,17 @@ class OutcomeObservation(_Outcome):
         if self.outcome == ExecutionOutcome.FAILURE:
             return 0.0
         return 1.0 if self.quality is None else self.quality
+
+
+class OutcomeReceipt(Contract):
+    """The stored outcome, and whether this report replayed an earlier one.
+
+    ``replayed`` is true when the ``idempotency_key`` was already stored: nothing new was
+    recorded, and ``observation`` is the outcome stored the first time.
+    """
+
+    observation: OutcomeObservation
+    replayed: bool
 
 
 class FeedbackHistory(Contract):

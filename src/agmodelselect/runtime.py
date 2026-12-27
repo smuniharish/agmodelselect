@@ -1,6 +1,6 @@
 """Public facade for model registration, evidence, selection, and outcome feedback."""
 
-from feedback_manager import FeedbackManager
+from feedback_manager import FeedbackManager, FeedbackManagerConfig
 
 from .contracts import (
     ModelDiscoveryRequest,
@@ -13,16 +13,19 @@ from .contracts import (
     ModelSelectionResult,
 )
 from .discovery import _matching
+from .errors import ErrorCode, failure
 from .evaluation import _evaluate, _evaluation_time
 from .feedback import (
+    FEEDBACK_TYPES,
     FeedbackHistoryRequest,
     OutcomeRetraction,
     OutcomeRetractionRequest,
     SelectionRecord,
     SelectionRecordRequest,
     _FeedbackLedger,
+    _registers_feedback_types,
 )
-from .history import FeedbackHistory, OutcomeObservation, OutcomeReportRequest
+from .history import FeedbackHistory, OutcomeReceipt, OutcomeReportRequest
 from .operations import (
     EvidenceReceipt,
     ModelGetRequest,
@@ -50,8 +53,16 @@ class AGModelSelect:
 
     def __init__(self, settings: RegistrySettings | None = None) -> None:
         settings = settings or RegistrySettings()
+        manager = settings.feedback_manager
+        if manager is None:
+            manager = FeedbackManager(FeedbackManagerConfig(feedback_types=FEEDBACK_TYPES))
+        elif not _registers_feedback_types(manager):
+            raise failure(
+                ErrorCode.INVALID_CONTRACT,
+                "feedback_manager must register agmodelselect.FEEDBACK_TYPES",
+            )
         self._registry = _ModelRegistry(settings)
-        self._feedback = _FeedbackLedger(settings.feedback_manager or FeedbackManager())
+        self._feedback = _FeedbackLedger(manager)
 
     def register(self, request: ModelRegistrationRequest) -> RegisteredModel:
         """Register a model profile and its process-local reference."""
@@ -113,7 +124,7 @@ class AGModelSelect:
         """Store a selection decision in Feedback Manager; this is not an execution outcome."""
         return await self._feedback.record_selection(request)
 
-    async def report_outcome(self, request: OutcomeReportRequest) -> OutcomeObservation:
+    async def report_outcome(self, request: OutcomeReportRequest) -> OutcomeReceipt:
         """Store how the application's execution of a deployment went, for future ranking."""
         return await self._feedback.report_outcome(request)
 

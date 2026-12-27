@@ -12,6 +12,8 @@ from feedback_manager import (
     FeedbackSource,
     FeedbackTarget,
     FeedbackTargetType,
+    FeedbackTypeSpec,
+    FeedbackValidationError,
     SubmitFeedbackRequest,
 )
 from feedback_manager.contracts import FeedbackRedactionPolicy
@@ -20,6 +22,7 @@ from hypothesis import given, settings
 from hypothesis.strategies import integers, lists, sampled_from
 
 from agmodelselect import (
+    FEEDBACK_TYPES,
     AGModelSelect,
     AGModelSelectError,
     ErrorCode,
@@ -45,9 +48,13 @@ def _run(coroutine):
     return asyncio.run(coroutine)
 
 
-def _runtime(manager=None):
+def _manager(**config):
+    return FeedbackManager(FeedbackManagerConfig(feedback_types=FEEDBACK_TYPES, **config))
+
+
+def _runtime(manager=None, keys=(CHAT, STEADY)):
     runtime = AGModelSelect(RegistrySettings(feedback_manager=manager))
-    for key in (CHAT, STEADY):
+    for key in keys:
         runtime.register(
             ModelRegistrationRequest(profile=LLMProfile(model_id=key.id, name=key.id), model=key)
         )
@@ -59,38 +66,51 @@ def _report(key=CHAT, **fields):
     return OutcomeReportRequest.model_validate(values)
 
 
+def _payload(key, outcome):
+    return _report(key, outcome=outcome).model_dump(
+        mode="json", exclude={"idempotency_key", "observed_at"}
+    )
+
+
 async def _stored(manager, feedback_id):
     event = await manager.get(FeedbackIdRequest(feedback_id=feedback_id))
     assert event is not None
     return event
 
 
-def _foreign(
-    manager,
-    *,
-    target_id,
-    feedback_type="agmodelselect.outcome",
-    payload=None,
-    category="model_selection",
-    source=FeedbackSource.SYSTEM,
-    **extra,
-):
-    return manager.submit(
-        SubmitFeedbackRequest(
-            source=source,
-            category=FeedbackCategory(category),
-            feedback_type=feedback_type,
-            target=FeedbackTarget(
-                type=FeedbackTargetType("agmodelselect.deployment"), id=target_id
-            ),
-            payload=payload or {},
-            **extra,
+class _Planter:
+    """Writes records Feedback Manager would refuse for AGModelSelect, into the same store."""
+
+    def __init__(self):
+        store = InMemoryFeedbackStore()
+        self.manager = _manager(store=store)
+        self._raw = FeedbackManager(FeedbackManagerConfig(store=store))
+
+    def plant(
+        self,
+        *,
+        target_id,
+        feedback_type="agmodelselect.outcome",
+        payload=None,
+        category="completion",
+        **extra,
+    ):
+        return self._raw.submit(
+            SubmitFeedbackRequest(
+                source=FeedbackSource.SYSTEM,
+                category=FeedbackCategory(category),
+                feedback_type=feedback_type,
+                target=FeedbackTarget(
+                    type=FeedbackTargetType("agmodelselect.deployment"), id=target_id
+                ),
+                payload=payload or {},
+                **extra,
+            )
         )
-    )
 
 
 def test_selection_outcomes_round_trip_and_rank_future_selections():
-    manager = FeedbackManager()
+    manager = _manager()
     runtime = _runtime(manager)
 
     async def scenario():
@@ -100,11 +120,8 @@ def test_selection_outcomes_round_trip_and_rank_future_selections():
         record = await runtime.record_selection(
             SelectionRecordRequest(result=result, idempotency_key="selection-1")
         )
-        replay = await runtime.record_selection(
-            SelectionRecordRequest(result=result, idempotency_key="selection-1")
-        )
-        assert record == replay
         assert record.selected == CHAT
+        assert not record.replayed
         stored = await _stored(manager, record.feedback_id)
         assert stored.observed_at == NOW
         assert stored.payload["ranked"][0]["id"] == "chat"
@@ -121,8 +138,9 @@ def test_selection_outcomes_round_trip_and_rank_future_selections():
                     currency="USD",
                 )
             )
-            assert failure.selection_id == record.selection_id
-            event = await _stored(manager, failure.feedback_id)
+            assert not failure.replayed
+            assert failure.observation.selection_id == record.selection_id
+            event = await _stored(manager, failure.observation.feedback_id)
             assert event.category == FeedbackCategory.FAILURE
             assert event.observed_at == observed
             assert "observed_at" not in event.payload
@@ -130,7 +148,7 @@ def test_selection_outcomes_round_trip_and_rank_future_selections():
             success = await runtime.report_outcome(
                 _report(STEADY, quality=0.8, observed_at=observed, source="evaluator")
             )
-            event = await _stored(manager, success.feedback_id)
+            event = await _stored(manager, success.observation.feedback_id)
             assert (event.category, event.source) == (FeedbackCategory.COMPLETION, "evaluator")
         await runtime.report_outcome(_report(STEADY, task="code"))
         return await runtime.load_history(FeedbackHistoryRequest(task="chat"))
@@ -174,6 +192,25 @@ def test_cold_start_and_empty_selection_records():
     assert selected.feedback.status == HistoryStatus.NONE
 
 
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},
+        {
+            "feedback_types": dict(FEEDBACK_TYPES)
+            | {"agmodelselect.outcome": FeedbackTypeSpec(categories=frozenset({"completion"}))}
+        },
+    ],
+    ids=["unregistered", "different-spec"],
+)
+def test_managers_must_register_the_agmodelselect_feedback_types(config):
+    with pytest.raises(AGModelSelectError) as error:
+        AGModelSelect(
+            RegistrySettings(feedback_manager=FeedbackManager(FeedbackManagerConfig(**config)))
+        )
+    assert error.value.info.code == ErrorCode.INVALID_CONTRACT
+
+
 def test_history_can_be_limited_to_keys_recent_records_and_an_observation_window():
     runtime = _runtime()
 
@@ -202,14 +239,17 @@ def test_history_can_be_limited_to_keys_recent_records_and_an_observation_window
 
 
 def test_outcome_replays_must_repeat_the_original_report():
-    manager = FeedbackManager()
-    runtime = _runtime(manager)
+    planter = _Planter()
+    runtime = _runtime(planter.manager)
 
     async def scenario():
         first = await runtime.report_outcome(_report(idempotency_key="outcome-1"))
         # A retry may carry a newly generated observation time.
-        retry = _report(idempotency_key="outcome-1", observed_at=NOW + timedelta(seconds=5))
-        assert await runtime.report_outcome(retry) == first
+        retry = await runtime.report_outcome(
+            _report(idempotency_key="outcome-1", observed_at=NOW + timedelta(seconds=5))
+        )
+        assert retry.replayed
+        assert retry.observation == first.observation
         for changed in (
             {"key": STEADY},
             {"key": ModelKey(id="chat", version="2")},
@@ -217,6 +257,9 @@ def test_outcome_replays_must_repeat_the_original_report():
             {"task": "code"},
             {"outcome": "failure"},
             {"source": "evaluator"},
+            {"quality": 0.2},
+            {"latency_ms": 5},
+            {"selection_id": uuid4()},
         ):
             with pytest.raises(AGModelSelectError) as conflict:
                 await runtime.report_outcome(_report(idempotency_key="outcome-1", **changed))
@@ -231,18 +274,15 @@ def test_outcome_replays_must_repeat_the_original_report():
         with pytest.raises(AGModelSelectError) as conflict:
             await runtime.report_outcome(_report(idempotency_key="s"))
         assert conflict.value.info.code == ErrorCode.CONFLICT
-        await _foreign(
-            manager,
-            target_id="chat///chat",
-            category="completion",
-            source=FeedbackSource("application"),
-            idempotency_key="broken",
-        )
-        with pytest.raises(AGModelSelectError) as rejected:
-            await runtime.report_outcome(_report(idempotency_key="broken"))
-        assert rejected.value.info.code == ErrorCode.FEEDBACK_REJECTED
+        # A record written under the key by something else is never returned as a replay.
+        await planter.plant(target_id="chat///chat", idempotency_key="foreign")
+        with pytest.raises(AGModelSelectError) as conflict:
+            await runtime.report_outcome(_report(idempotency_key="foreign"))
+        assert conflict.value.info.code == ErrorCode.CONFLICT
         history = await runtime.load_history(FeedbackHistoryRequest(task="chat"))
-        assert [item.feedback_id for item in history.observations] == [first.feedback_id]
+        assert [item.feedback_id for item in history.observations] == [
+            first.observation.feedback_id
+        ]
 
     _run(scenario())
 
@@ -254,7 +294,8 @@ def test_concurrent_duplicate_reports_store_one_outcome():
         reports = await asyncio.gather(
             *(runtime.report_outcome(_report(idempotency_key="same")) for _ in range(8))
         )
-        assert len({item.feedback_id for item in reports}) == 1
+        assert len({item.observation.feedback_id for item in reports}) == 1
+        assert sum(not item.replayed for item in reports) == 1
         return await runtime.load_history(FeedbackHistoryRequest(task="chat"))
 
     assert len(_run(scenario()).observations) == 1
@@ -268,10 +309,18 @@ def test_selection_replays_must_repeat_the_original_decision():
         record = await runtime.record_selection(
             SelectionRecordRequest(result=result, idempotency_key="decision")
         )
-        explicit = SelectionRecordRequest(
-            result=result, selection_id=record.selection_id, idempotency_key="decision"
+        # The selection ID derives from the key, so a plain retry is a replay.
+        retry = await runtime.record_selection(
+            SelectionRecordRequest(result=result, idempotency_key="decision")
         )
-        assert await runtime.record_selection(explicit) == record
+        explicit = await runtime.record_selection(
+            SelectionRecordRequest(
+                result=result, selection_id=record.selection_id, idempotency_key="decision"
+            )
+        )
+        for replay in (retry, explicit):
+            assert replay.replayed
+            assert replay.model_copy(update={"replayed": False}) == record
         other_id = SelectionRecordRequest(
             result=result, selection_id=uuid4(), idempotency_key="decision"
         )
@@ -283,16 +332,19 @@ def test_selection_replays_must_repeat_the_original_decision():
             with pytest.raises(AGModelSelectError) as conflict:
                 await runtime.record_selection(request)
             assert conflict.value.info.code == ErrorCode.CONFLICT
+        unkeyed = SelectionRecordRequest(result=result)
+        assert unkeyed.selection_id != SelectionRecordRequest(result=result).selection_id
 
     _run(scenario())
 
 
-class _SelectionRedaction(FeedbackRedactionPolicy):
-    def __init__(self, change):
+class _Redaction(FeedbackRedactionPolicy):
+    def __init__(self, feedback_type, change):
+        self.feedback_type = feedback_type
         self.change = change
 
     def redact(self, feedback):
-        if feedback.feedback_type != "agmodelselect.selection":
+        if feedback.feedback_type != self.feedback_type:
             return feedback
         return feedback.model_copy(update={"payload": self.change(dict(feedback.payload))})
 
@@ -307,105 +359,170 @@ def _swap_selected(payload):
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("feedback_type", "change"),
     [
-        _without("selected"),
-        _without("strategy"),
-        _without("ranked"),
-        _without("feedback_influenced"),
-        lambda payload: payload | {"selected": {"id": "steady"}},
-        lambda payload: payload | {"rejected": "everything"},
-        _swap_selected,
-        lambda payload: {"selected": 5},
+        ("agmodelselect.selection", _without("selected")),
+        ("agmodelselect.selection", _without("strategy")),
+        ("agmodelselect.selection", _without("ranked")),
+        ("agmodelselect.selection", _without("rejected")),
+        ("agmodelselect.selection", _without("feedback_influenced")),
+        ("agmodelselect.selection", _swap_selected),
+        ("agmodelselect.selection", lambda payload: {"selected": 5}),
+        ("agmodelselect.outcome", _without("task")),
+        ("agmodelselect.outcome", lambda payload: payload | {"quality": 0.0}),
     ],
     ids=[
         "no-selected",
         "no-strategy",
         "no-ranked",
+        "no-rejected",
         "no-feedback-flag",
-        "selected-not-ranked-first",
-        "malformed-rejected",
         "different-decision",
         "malformed",
+        "outcome-no-task",
+        "outcome-changed-quality",
     ],
 )
-def test_selection_records_altered_in_storage_are_rejected(change):
-    runtime = _runtime(
-        FeedbackManager(FeedbackManagerConfig(redaction_policy=_SelectionRedaction(change)))
-    )
+def test_redaction_that_alters_a_record_is_rejected(feedback_type, change):
+    runtime = _runtime(_manager(redaction_policy=_Redaction(feedback_type, change)))
+    if feedback_type == "agmodelselect.selection":
+        result = runtime.select(ModelSelectionRequest(task="chat"))
+        operation = runtime.record_selection(SelectionRecordRequest(result=result))
+    else:
+        operation = runtime.report_outcome(_report(quality=0.9))
+    with pytest.raises(AGModelSelectError) as rejected:
+        _run(operation)
+    assert rejected.value.info.code == ErrorCode.FEEDBACK_REJECTED
+    assert "steady" not in rejected.value.info.message
+
+
+def test_feedback_types_refuse_inconsistent_records_from_other_writers():
+    manager = _manager()
+    steady = {"id": "steady", "version": None, "deployment": None}
+    selected_but_unranked = {
+        "task": "chat",
+        "strategy": "balanced",
+        "selected": steady,
+        "ranked": [],
+        "rejected": [],
+        "feedback_influenced": False,
+    }
+    cases = [
+        (
+            "agmodelselect.selection",
+            "model_selection",
+            "agmodelselect.selection",
+            selected_but_unranked,
+        ),
+        (
+            "agmodelselect.outcome",
+            "completion",
+            "agmodelselect.deployment",
+            _payload(STEADY, "success") | {"quality": 2},
+        ),
+    ]
 
     async def scenario():
-        result = runtime.select(ModelSelectionRequest(task="chat"))
-        with pytest.raises(AGModelSelectError) as rejected:
-            await runtime.record_selection(SelectionRecordRequest(result=result))
-        assert rejected.value.info.code == ErrorCode.FEEDBACK_REJECTED
-        assert "steady" not in rejected.value.info.message
+        for feedback_type, category, target_type, payload in cases:
+            with pytest.raises(FeedbackValidationError):
+                await manager.submit(
+                    SubmitFeedbackRequest(
+                        source=FeedbackSource.SYSTEM,
+                        category=FeedbackCategory(category),
+                        feedback_type=feedback_type,
+                        target=FeedbackTarget(type=FeedbackTargetType(target_type), id="x"),
+                        payload=payload,
+                    )
+                )
 
     _run(scenario())
 
 
-def test_redaction_that_keeps_the_decision_is_accepted():
-    marked = _SelectionRedaction(lambda payload: payload | {"redacted": True})
-    runtime = _runtime(FeedbackManager(FeedbackManagerConfig(redaction_policy=marked)))
+def test_redaction_that_only_adds_fields_is_accepted():
+    marked = lambda payload: payload | {"redacted": True}  # noqa: E731
+    runtime = _runtime(_manager(redaction_policy=_Redaction("agmodelselect.selection", marked)))
     result = runtime.select(ModelSelectionRequest(task="chat"))
-    record = _run(runtime.record_selection(SelectionRecordRequest(result=result)))
-    assert record.selected == CHAT
-
-
-def test_selection_replay_of_a_record_with_a_malformed_target_is_rejected():
-    manager = FeedbackManager()
-    runtime = _runtime(manager)
+    assert _run(runtime.record_selection(SelectionRecordRequest(result=result))).selected == CHAT
+    runtime = _runtime(_manager(redaction_policy=_Redaction("agmodelselect.outcome", marked)))
 
     async def scenario():
-        await manager.submit(
-            SubmitFeedbackRequest(
-                source=FeedbackSource.SYSTEM,
-                category=FeedbackCategory("model_selection"),
-                feedback_type="agmodelselect.selection",
-                target=FeedbackTarget(
-                    type=FeedbackTargetType("agmodelselect.selection"), id="not-a-uuid"
-                ),
-                payload={},
-                idempotency_key="planted",
-            )
-        )
-        result = runtime.select(ModelSelectionRequest(task="chat"))
-        with pytest.raises(AGModelSelectError) as rejected:
-            await runtime.record_selection(
-                SelectionRecordRequest(result=result, idempotency_key="planted")
-            )
-        assert rejected.value.info.code == ErrorCode.FEEDBACK_REJECTED
+        receipt = await runtime.report_outcome(_report(quality=0.9))
+        assert receipt.observation.quality == 0.9
+        return await runtime.load_history(FeedbackHistoryRequest(task="chat"))
 
-    _run(scenario())
+    history = _run(scenario())
+    assert len(history.observations) == 1
+    assert history.invalid_records == 0
+
+
+class _CorruptingStore(InMemoryFeedbackStore):
+    """A faulty custom store that returns something other than what it was given."""
+
+    def __init__(self, change):
+        super().__init__()
+        self.change = change
+
+    async def create(self, feedback):
+        stored = await super().create(feedback)
+        return stored.model_copy(update=self.change(stored))
+
+
+def _target(stored, target_id):
+    return {"target": stored.target.model_copy(update={"id": target_id})}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda stored: {"payload": {"selected": 5}},
+        lambda stored: {"payload": dict(stored.payload) | {"task": "code"}},
+        lambda stored: _target(stored, str(uuid4())),
+    ],
+    ids=["malformed", "different-decision", "different-selection"],
+)
+def test_selection_records_a_store_alters_are_rejected(change):
+    runtime = _runtime(_manager(store=_CorruptingStore(change)))
+    result = runtime.select(ModelSelectionRequest(task="chat"))
+    with pytest.raises(AGModelSelectError) as rejected:
+        _run(runtime.record_selection(SelectionRecordRequest(result=result)))
+    assert rejected.value.info.code == ErrorCode.FEEDBACK_REJECTED
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda stored: {"payload": {"key": "nonsense"}},
+        lambda stored: {"category": FeedbackCategory.FAILURE},
+        lambda stored: {"feedback_type": "other"},
+        lambda stored: _target(stored, "steady///chat"),
+    ],
+    ids=["malformed", "wrong-category", "wrong-type", "wrong-target"],
+)
+def test_outcomes_a_store_alters_are_rejected(change):
+    runtime = _runtime(_manager(store=_CorruptingStore(change)))
+    with pytest.raises(AGModelSelectError) as rejected:
+        _run(runtime.report_outcome(_report()))
+    assert rejected.value.info.code == ErrorCode.FEEDBACK_REJECTED
 
 
 def test_outcomes_whose_category_contradicts_the_payload_are_not_evidence():
-    manager = FeedbackManager()
-    runtime = _runtime(manager)
-
-    def payload(key, outcome):
-        return _report(key, outcome=outcome).model_dump(
-            mode="json", exclude={"idempotency_key", "observed_at"}
-        )
+    planter = _Planter()
+    runtime = _runtime(planter.manager)
 
     async def scenario():
         successes = [await runtime.report_outcome(_report(STEADY)) for _ in range(3)]
         failures = [await runtime.report_outcome(_report(outcome="failure")) for _ in range(3)]
         # Planted records that would make CHAT look perfect and STEADY look broken.
         for _ in range(5):
-            await _foreign(
-                manager,
-                target_id="chat///chat",
-                category="failure",
-                payload=payload(CHAT, "success"),
+            await planter.plant(
+                target_id="chat///chat", category="failure", payload=_payload(CHAT, "success")
             )
-            await _foreign(
-                manager,
+            await planter.plant(
                 target_id="steady///chat",
                 category="completion",
-                payload=payload(STEADY, "failure"),
+                payload=_payload(STEADY, "failure"),
             )
-        valid = {item.feedback_id for item in (*successes, *failures)}
+        valid = {item.observation.feedback_id for item in (*successes, *failures)}
         return valid, await runtime.load_history(FeedbackHistoryRequest(task="chat"))
 
     valid, history = _run(scenario())
@@ -419,24 +536,24 @@ def test_outcomes_whose_category_contradicts_the_payload_are_not_evidence():
 
 
 def test_retracted_expired_and_unreadable_records_are_not_evidence():
-    manager = FeedbackManager()
+    planter = _Planter()
+    manager = planter.manager
     runtime = _runtime(manager)
 
     async def scenario():
-        kept = await runtime.report_outcome(_report())
-        retracted = await runtime.report_outcome(_report(outcome="failure"))
-        expired = await runtime.report_outcome(_report(outcome="failure"))
+        kept = (await runtime.report_outcome(_report())).observation
+        retracted = (await runtime.report_outcome(_report(outcome="failure"))).observation
+        expired = (await runtime.report_outcome(_report(outcome="failure"))).observation
         receipt = await runtime.retract_outcome(
             OutcomeRetractionRequest(feedback_id=retracted.feedback_id, reason="reported_twice")
         )
         assert receipt.feedback_id == retracted.feedback_id
         await manager.expire(FeedbackIdRequest(feedback_id=expired.feedback_id))
-        await _foreign(manager, target_id="chat///chat", feedback_type="other")
-        await _foreign(manager, target_id="chat///chat", payload={"key": "nonsense"})
-        mismatch = _report(STEADY).model_dump(
-            mode="json", exclude={"idempotency_key", "observed_at"}
+        await planter.plant(target_id="chat///chat", feedback_type="other")
+        await planter.plant(target_id="chat///chat", payload={"key": "nonsense"})
+        await planter.plant(
+            target_id="chat///chat", payload=_payload(STEADY, "success"), observed_at=NOW
         )
-        await _foreign(manager, target_id="chat///chat", payload=mismatch, observed_at=NOW)
         return kept, await runtime.load_history(FeedbackHistoryRequest(task="chat"))
 
     kept, history = _run(scenario())
@@ -446,7 +563,7 @@ def test_retracted_expired_and_unreadable_records_are_not_evidence():
 
 
 def test_retraction_errors_are_explicit():
-    manager = FeedbackManager()
+    manager = _manager()
     runtime = _runtime(manager)
 
     async def scenario():
@@ -461,7 +578,7 @@ def test_retraction_errors_are_explicit():
                 OutcomeRetractionRequest(feedback_id=selection.feedback_id)
             )
         assert wrong_type.value.info.code == ErrorCode.NOT_FOUND
-        resolved = await runtime.report_outcome(_report())
+        resolved = (await runtime.report_outcome(_report())).observation
         identifier = FeedbackIdRequest(feedback_id=resolved.feedback_id)
         await manager.acknowledge(identifier)
         await manager.mark_handled(identifier)
@@ -483,6 +600,7 @@ class _FailingStore(InMemoryFeedbackStore):
         self.failing = False
         self.lose_after_get = False
         self.queries_before_failure = None
+        self.foreign_groups = False
 
     async def create(self, feedback):
         if self.failing:
@@ -498,6 +616,10 @@ class _FailingStore(InMemoryFeedbackStore):
             raise OSError("connection lost")
         return await super().query(query)
 
+    async def query_grouped(self, request):
+        groups = await super().query_grouped(request)
+        return {"elsewhere": ()} if self.foreign_groups else groups
+
     async def get(self, request):
         if self.lose_after_get:
             self.lose_after_get = False
@@ -511,10 +633,10 @@ class _FailingStore(InMemoryFeedbackStore):
 
 def test_store_failures_surface_as_feedback_unavailable():
     store = _FailingStore()
-    runtime = _runtime(FeedbackManager(FeedbackManagerConfig(store=store)))
+    runtime = _runtime(_manager(store=store))
 
     async def scenario():
-        outcome = await runtime.report_outcome(_report())
+        outcome = (await runtime.report_outcome(_report())).observation
         store.failing = True
         with pytest.raises(AGModelSelectError) as error:
             await runtime.report_outcome(_report())
@@ -534,51 +656,37 @@ def test_store_failures_surface_as_feedback_unavailable():
         with pytest.raises(AGModelSelectError) as error:
             await runtime.load_history(FeedbackHistoryRequest(task="chat"))
         assert error.value.info.code == ErrorCode.FEEDBACK_UNAVAILABLE
-
-    _run(scenario())
-
-
-class _RefusingRedaction(FeedbackRedactionPolicy):
-    def redact(self, feedback):
-        raise ValueError("secret detected")
-
-
-def test_rejected_submissions_are_reported():
-    runtime = _runtime(
-        FeedbackManager(FeedbackManagerConfig(redaction_policy=_RefusingRedaction()))
-    )
-
-    async def scenario():
+        store.queries_before_failure = None
+        store.foreign_groups = True
         with pytest.raises(AGModelSelectError) as error:
-            await runtime.report_outcome(_report())
-        assert error.value.info.code == ErrorCode.FEEDBACK_REJECTED
+            await runtime.load_history(FeedbackHistoryRequest(task="chat"))
+        assert error.value.info.code == ErrorCode.FEEDBACK_UNAVAILABLE
 
     _run(scenario())
 
 
 def test_inadmissible_newer_records_never_displace_older_valid_outcomes():
-    manager = FeedbackManager()
+    manager = _manager()
     runtime = _runtime(manager)
 
+    async def report(**fields):
+        return (await runtime.report_outcome(_report(**fields))).observation.feedback_id
+
     async def scenario():
-        success = await runtime.report_outcome(_report(quality=0.9))
-        failure = await runtime.report_outcome(_report(outcome="failure"))
+        valid = {await report(quality=0.9), await report(outcome="failure")}
         for _ in range(3):
-            retracted = await runtime.report_outcome(_report(outcome="failure"))
             await runtime.retract_outcome(
-                OutcomeRetractionRequest(feedback_id=retracted.feedback_id)
+                OutcomeRetractionRequest(feedback_id=await report(outcome="failure"))
             )
-            expired = await runtime.report_outcome(_report(outcome="failure"))
-            await manager.expire(FeedbackIdRequest(feedback_id=expired.feedback_id))
-            cancelled = await runtime.report_outcome(_report(outcome="failure"))
-            await manager.cancel(CloseFeedbackRequest(feedback_id=cancelled.feedback_id))
+            await manager.expire(FeedbackIdRequest(feedback_id=await report(outcome="failure")))
+            await manager.cancel(CloseFeedbackRequest(feedback_id=await report(outcome="failure")))
         limited = await runtime.load_history(
             FeedbackHistoryRequest(task="chat", limit_per_deployment=2)
         )
         larger = await runtime.load_history(
             FeedbackHistoryRequest(task="chat", limit_per_deployment=50)
         )
-        return {success.feedback_id, failure.feedback_id}, limited, larger
+        return valid, limited, larger
 
     valid, limited, larger = _run(scenario())
     assert {item.feedback_id for item in limited.observations} == valid
@@ -586,11 +694,11 @@ def test_inadmissible_newer_records_never_displace_older_valid_outcomes():
 
 
 def test_every_admissible_lifecycle_state_is_evidence_up_to_the_limit():
-    manager = FeedbackManager()
+    manager = _manager()
     runtime = _runtime(manager)
 
     async def scenario():
-        reported = [await runtime.report_outcome(_report()) for _ in range(5)]
+        reported = [(await runtime.report_outcome(_report())).observation for _ in range(5)]
         ids = [FeedbackIdRequest(feedback_id=item.feedback_id) for item in reported]
         await manager.acknowledge(ids[1])
         for identifier in ids[2:4]:
@@ -614,14 +722,14 @@ def test_every_admissible_lifecycle_state_is_evidence_up_to_the_limit():
 
 
 def test_history_budget_is_enforced_without_partial_results():
-    manager = FeedbackManager()
-    runtime = _runtime(manager)
+    planter = _Planter()
+    runtime = _runtime(planter.manager)
 
     async def scenario():
         for _ in range(3):
             await runtime.report_outcome(_report())
             await runtime.report_outcome(_report(STEADY))
-        await _foreign(manager, target_id="chat///chat", category="completion")
+        await planter.plant(target_id="chat///chat")
         one = await runtime.load_history(
             FeedbackHistoryRequest(task="chat", keys=frozenset({CHAT}), max_observations=3)
         )
@@ -642,28 +750,20 @@ def test_history_budget_is_enforced_without_partial_results():
 
 
 def test_history_is_identical_whatever_the_registration_order():
-    manager = FeedbackManager()
+    manager = _manager()
     keys = [ModelKey(id=f"model-{number}") for number in range(6)]
 
-    def runtime(order):
-        instance = AGModelSelect(RegistrySettings(feedback_manager=manager))
-        for key in order:
-            instance.register(
-                ModelRegistrationRequest(
-                    profile=LLMProfile(model_id=key.id, name=key.id), model=key
-                )
-            )
-        return instance
-
     async def scenario():
-        writer = runtime(keys)
+        writer = _runtime(manager, keys)
         for number, key in enumerate(keys):
             for minute in range(3):
                 await writer.report_outcome(
                     _report(key, observed_at=NOW - timedelta(minutes=minute + number))
                 )
         forward = await writer.load_history(FeedbackHistoryRequest(task="chat"))
-        backward = await runtime(reversed(keys)).load_history(FeedbackHistoryRequest(task="chat"))
+        backward = await _runtime(manager, keys[::-1]).load_history(
+            FeedbackHistoryRequest(task="chat")
+        )
         return forward, backward
 
     forward, backward = _run(scenario())
@@ -671,14 +771,34 @@ def test_history_is_identical_whatever_the_registration_order():
     assert len(forward.observations) == 18
 
 
+class _CountingStore(InMemoryFeedbackStore):
+    def __init__(self):
+        super().__init__()
+        self.grouped_sizes = []
+
+    async def query_grouped(self, request):
+        self.grouped_sizes.append(len(request.target_ids))
+        return await super().query_grouped(request)
+
+
+def test_large_registries_are_read_in_bounded_grouped_queries():
+    store = _CountingStore()
+    keys = [ModelKey(id=f"model-{number:04}") for number in range(1_001)]
+    runtime = _runtime(_manager(store=store), keys)
+
+    async def scenario():
+        for key in (keys[0], keys[-1]):
+            await runtime.report_outcome(_report(key))
+        return await runtime.load_history(FeedbackHistoryRequest(task="chat"))
+
+    history = _run(scenario())
+    assert store.grouped_sizes == [1_000, 1]
+    assert [item.key for item in history.observations] == [keys[0], keys[-1]]
+
+
 def test_large_history_loads_within_the_budget():
-    manager = FeedbackManager()
     keys = [ModelKey(id=f"model-{number}") for number in range(100)]
-    runtime = AGModelSelect(RegistrySettings(feedback_manager=manager))
-    for key in keys:
-        runtime.register(
-            ModelRegistrationRequest(profile=LLMProfile(model_id=key.id, name=key.id), model=key)
-        )
+    runtime = _runtime(_manager(), keys)
 
     async def scenario():
         for key in keys:
@@ -707,24 +827,21 @@ def test_large_history_loads_within_the_budget():
     limit=integers(min_value=1, max_value=6),
 )
 def test_history_keeps_the_latest_admissible_outcomes(states, limit):
-    manager = FeedbackManager()
+    manager = _manager()
     runtime = _runtime(manager)
 
     async def scenario():
         admissible = []
         for state in states:
-            outcome = await runtime.report_outcome(_report())
-            identifier = FeedbackIdRequest(feedback_id=outcome.feedback_id)
+            feedback_id = (await runtime.report_outcome(_report())).observation.feedback_id
             if state == "received":
-                admissible.append(outcome.feedback_id)
+                admissible.append(feedback_id)
             elif state == "retracted":
-                await runtime.retract_outcome(
-                    OutcomeRetractionRequest(feedback_id=outcome.feedback_id)
-                )
+                await runtime.retract_outcome(OutcomeRetractionRequest(feedback_id=feedback_id))
             elif state == "expired":
-                await manager.expire(identifier)
+                await manager.expire(FeedbackIdRequest(feedback_id=feedback_id))
             else:
-                await manager.cancel(CloseFeedbackRequest(feedback_id=outcome.feedback_id))
+                await manager.cancel(CloseFeedbackRequest(feedback_id=feedback_id))
         history = await runtime.load_history(
             FeedbackHistoryRequest(task="chat", limit_per_deployment=limit)
         )

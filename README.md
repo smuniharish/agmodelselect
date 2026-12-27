@@ -180,9 +180,10 @@ confidence, freshness, model versions, idempotency, history limits and cold star
 
 ### Learn with LearnWeave (opt-in)
 
-Subscribe Feedback Manager's LearnWeave bridge with `OutcomeScopeResolver` and
-`OutcomeExperienceMapper` from `agmodelselect.learning` to turn outcomes into task-scoped
-LearnWeave experiences. It is never automatic, and nothing learned changes selection; see
+Subscribe Feedback Manager's LearnWeave bridge with the resolver and mapper from
+`agmodelselect.learning.outcome_learning` to turn outcomes into task-scoped LearnWeave
+experiences, and read reviewed knowledge per deployment with Feedback Manager's
+`LearnedKnowledgeReader`. It is never automatic, and nothing learned changes selection; see
 [learning with LearnWeave](https://agmodelselect.readthedocs.io/en/latest/guide/feedback/#learning-with-learnweave).
 
 ### Record decisions with AGXAI

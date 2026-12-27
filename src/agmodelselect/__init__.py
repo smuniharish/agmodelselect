@@ -52,6 +52,7 @@ from .evidence import (
     TelemetryEvidence,
 )
 from .feedback import (
+    FEEDBACK_TYPES,
     FeedbackHistoryRequest,
     OutcomeRetraction,
     OutcomeRetractionRequest,
@@ -65,6 +66,7 @@ from .history import (
     HistoricalFeedback,
     HistoryStatus,
     OutcomeObservation,
+    OutcomeReceipt,
     OutcomeReportRequest,
 )
 from .operations import (
@@ -101,6 +103,7 @@ from .profile import (
 from .runtime import AGModelSelect
 
 __all__ = [
+    "FEEDBACK_TYPES",
     "AGModelSelect",
     "AGModelSelectError",
     "AvailabilityEvidence",
@@ -164,6 +167,7 @@ __all__ = [
     "ModelUnregistrationRequest",
     "ModelUpdateRequest",
     "OutcomeObservation",
+    "OutcomeReceipt",
     "OutcomeReportRequest",
     "OutcomeRetraction",
     "OutcomeRetractionRequest",

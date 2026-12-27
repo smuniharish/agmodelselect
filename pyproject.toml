@@ -34,7 +34,7 @@ classifiers = [
 ]
 dependencies = [
   "agxai>=2.0.2,<3",
-  "feedback-manager>=0.4.1,<0.5",
+  "feedback-manager>=0.4.2,<0.5",
   "pydantic>=2.14.4,<3",
 ]
 

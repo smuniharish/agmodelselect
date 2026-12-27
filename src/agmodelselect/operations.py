@@ -136,8 +136,10 @@ class RegistrySettings(Contract):
     bounds each deployment's retained history; when it is exceeded, the records with the
     oldest observation times are dropped. High-volume raw telemetry belongs in an external
     observability system. ``evidence_admission`` vets every evidence batch before storage.
-    ``feedback_manager`` receives selection decisions and execution outcomes; when omitted,
-    a new in-memory ``FeedbackManager`` is used.
+    ``feedback_manager`` receives selection decisions and execution outcomes; its
+    ``FeedbackManagerConfig.feedback_types`` must include `FEEDBACK_TYPES`, or
+    ``AGModelSelect`` refuses it with ``invalid_contract``. When omitted, a new in-memory
+    ``FeedbackManager`` with those types is used.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)

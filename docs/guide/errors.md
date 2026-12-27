@@ -9,13 +9,13 @@ never contains input values or third-party exception text.
 | --- | --- |
 | `not_found` | The exact key is not registered, or `retract_outcome` names no outcome record |
 | `duplicate` | The key is already registered |
-| `invalid_contract` | Recorded benchmark evidence names a `model_version` other than the key's, or a `SelectableLLM` returns a non-`LLMProfile` profile or no model |
+| `invalid_contract` | Recorded benchmark evidence names a `model_version` other than the key's; a `SelectableLLM` returns a non-`LLMProfile` profile or no model; or a supplied `FeedbackManager` does not register `FEEDBACK_TYPES` |
 | `limit_exceeded` | Selection exceeds `candidate_limit`, registration exceeds `max_models`, or `load_history` would return more than `max_observations` outcomes |
 | `invalid_output` | A custom or admission policy returned a non-boolean |
-| `conflict` | `expected_revision` does not match the current revision; a feedback record is already closed; or an idempotency key is reused for a different record, target, or decision |
+| `conflict` | `expected_revision` does not match the current revision; a feedback record is already closed; or an idempotency key is reused for a different report, decision, or record type |
 | `admission_denied` | The evidence admission policy rejected a batch |
 | `feedback_unavailable` | The Feedback Manager store failed; it is never reported as empty history or a recorded outcome |
-| `feedback_rejected` | Feedback Manager rejected the record, or a stored record is not a valid outcome or selection record |
+| `feedback_rejected` | Feedback Manager rejected the record, for example a redaction policy changed a protected field, or the store returned a record that does not match what was submitted |
 
 Normal ineligibility does not raise an exception. Read each candidate's `checks` and `rejections`;
 handle `selected is None` explicitly. Unknown metrics remain unknown, even when the policy permits

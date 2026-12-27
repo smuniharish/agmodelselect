@@ -1,88 +1,82 @@
-"""Scope reported execution outcomes for LearnWeave learning through Feedback Manager.
+"""Configure Feedback Manager's LearnWeave bridge to learn from reported execution outcomes.
 
-Learning is never automatic. To turn outcomes into governed LearnWeave experiences, subscribe
-Feedback Manager's ``LearnWeaveFeedbackBridge`` to the ``FeedbackManager`` given to
-``RegistrySettings``, configured with an `OutcomeScopeResolver` and an
-`OutcomeExperienceMapper`; you own the LearnWeave instance, its governance, and the
-subscription. Importing ``agmodelselect`` does not load this module.
+Learning is never automatic. To turn outcomes into governed LearnWeave experiences, build an
+`OutcomeLearning` with `outcome_learning` and pass its ``scope_resolver`` and ``mapper`` to
+Feedback Manager's ``LearnWeaveFeedbackBridgeConfig``, then subscribe the bridge to the
+``FeedbackManager`` given to ``RegistrySettings``. You own the LearnWeave instance, its
+governance, and the subscription. Importing ``agmodelselect`` does not load this module.
 
-The resolver admits only valid AGModelSelect outcomes and gives each task its own LearnWeave
-namespace, so one task's outcomes never teach another. Selection records, other feedback, and
-records whose category contradicts their outcome are quarantined. Feedback Manager keeps each
-experience's provenance (the feedback ID and the deployment target) and retracts it when the
-outcome is retracted, cancelled, or expired.
+Both parts are Feedback Manager's own ``TemplateScopeResolver`` and
+``StructuredExperienceMapper``, configured for AGModelSelect outcomes. Each task is learned in
+its own namespace, so one task's outcomes never teach another; selection records and other
+feedback are quarantined. Every experience keeps Feedback Manager's provenance, and its
+``subject`` is the outcome's Feedback Manager target ID, ``{model}/{version}/{deployment}/{task}``
+with empty segments for absent parts. Feedback Manager retracts the experience when the outcome
+is retracted, cancelled, or expired.
 
-Nothing learned flows back into selection: eligibility and ranking read only registered
-evidence and the exact-task history loaded with ``load_history``.
+Selection never reads what was learned: eligibility and ranking use only registered evidence
+and the exact-task history loaded with ``load_history``. Read reviewed knowledge with Feedback
+Manager's ``LearnedKnowledgeReader`` when people or downstream tools need it.
 """
 
-from feedback_manager import FeedbackEvent
+from dataclasses import dataclass
+from typing import Annotated
+
 from feedback_manager.learning import (
-    DefaultFeedbackExperienceMapper,
-    FeedbackMapping,
-    LearningDisposition,
-    MapFeedbackRequest,
-    ScopeResolver,
+    StructuredExperienceMapper,
+    StructuredExperienceMapperConfig,
+    TemplateScopeResolver,
+    TemplateScopeResolverConfig,
 )
-from learnweave import Scope
 from pydantic import Field
 
 from ._types import Contract, Identifier
-from .feedback import _observation
-from .history import ExecutionOutcome
-
-_MAX_NAMESPACE = 128
-# The default mapper reads a success from "summary" and a failure from "message".
-_SIGNAL = {
-    ExecutionOutcome.SUCCESS: {"summary": "Execution succeeded"},
-    ExecutionOutcome.FAILURE: {"message": "Execution failed"},
-}
+from .feedback import _OUTCOME_TYPE
 
 
-class OutcomeScopeConfig(Contract):
+class OutcomeLearningConfig(Contract):
     """Where outcomes are learned: ``tenant_id`` and a base ``namespace`` in LearnWeave.
 
     An outcome for task ``chat`` is learned in ``{namespace}:task:chat``; an outcome without a
-    task in ``{namespace}:untasked``. Outcomes whose namespace would exceed 128 characters are
-    quarantined.
+    task in ``{namespace}:untasked``. Outcomes whose task contains ``:`` or whose namespace
+    would exceed 128 characters are quarantined.
     """
 
     tenant_id: Identifier
-    namespace: Identifier = Field(default="agmodelselect", max_length=64)
+    namespace: Annotated[Identifier, Field(max_length=64)] = "agmodelselect"
 
 
-class OutcomeScopeResolver(ScopeResolver):
-    """Resolve each valid AGModelSelect outcome to its task's LearnWeave scope."""
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OutcomeLearning:
+    """The bridge collaborators that learn from AGModelSelect outcomes."""
 
-    def __init__(self, config: OutcomeScopeConfig) -> None:
-        self._config = config
-
-    async def resolve(self, feedback: FeedbackEvent) -> Scope | None:
-        """Return the outcome's task scope, or ``None`` to quarantine anything else."""
-        outcome = _observation(feedback)
-        if outcome is None:
-            return None
-        suffix = "untasked" if outcome.task is None else f"task:{outcome.task}"
-        namespace = f"{self._config.namespace}:{suffix}"
-        if len(namespace) > _MAX_NAMESPACE:
-            return None
-        return Scope(tenant_id=self._config.tenant_id, namespace=namespace)
+    scope_resolver: TemplateScopeResolver
+    mapper: StructuredExperienceMapper
 
 
-class OutcomeExperienceMapper(DefaultFeedbackExperienceMapper):
-    """Map each valid AGModelSelect outcome onto a LearnWeave success or failure experience.
+def outcome_learning(config: OutcomeLearningConfig) -> OutcomeLearning:
+    """Configure Feedback Manager's scope resolver and mapper for AGModelSelect outcomes.
 
-    The experience keeps Feedback Manager's provenance: the feedback ID, the deployment
-    target (model ID, version, deployment, and task), and the observation time. Anything that
-    is not a valid outcome is ignored.
+    The mapper records the outcome from the record's category, ``quality``, ``confidence``,
+    and ``latency_ms`` as metrics, and ``task``, ``source``, and ``selection_id`` as context
+    attributes.
     """
-
-    def map(self, request: MapFeedbackRequest) -> FeedbackMapping:
-        """Map ``request.feedback``; the stored feedback itself is never changed."""
-        outcome = _observation(request.feedback)
-        if outcome is None:
-            return FeedbackMapping(
-                disposition=LearningDisposition.IGNORE, reason="not an AGModelSelect outcome"
+    types = frozenset({_OUTCOME_TYPE})
+    return OutcomeLearning(
+        scope_resolver=TemplateScopeResolver(
+            TemplateScopeResolverConfig(
+                namespace=config.namespace,
+                template="{namespace}:task:{payload.task}",
+                default_tenant=config.tenant_id,
+                feedback_types=types,
+                fallback_namespace=f"{config.namespace}:untasked",
             )
-        signal = request.feedback.model_copy(update={"payload": _SIGNAL[outcome.outcome]})
-        return super().map(request.model_copy(update={"feedback": signal}))
+        ),
+        mapper=StructuredExperienceMapper(
+            StructuredExperienceMapperConfig(
+                feedback_types=types,
+                metric_fields={"quality": None, "confidence": None, "latency_ms": "ms"},
+                attribute_fields=frozenset({"task", "source", "selection_id"}),
+            )
+        ),
+    )

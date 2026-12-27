@@ -72,61 +72,86 @@ Failures are explicit:
 | Situation | Result |
 | --- | --- |
 | The Feedback Manager store fails | `feedback_unavailable`; nothing is treated as recorded or retrieved |
-| Feedback Manager rejects the request (for example, a redaction policy refuses it) | `feedback_rejected` |
-| A stored selection record no longer carries a valid decision, for example a redaction policy removed or changed a field | `feedback_rejected` |
+| Feedback Manager rejects the request, for example a redaction policy refuses it or changes a field Feedback Manager protects | `feedback_rejected` |
+| The store returns a record that does not match what was submitted | `feedback_rejected` |
 | A retracted outcome is not found, or the ID is not an outcome | `not_found` |
 | The outcome was already closed, for example resolved | `conflict` |
-| An idempotency key is reused for a different record, target, or decision | `conflict` |
+| An idempotency key is reused for a different report, decision, or record type | `conflict` |
 | Loading history would exceed `max_observations` | `limit_exceeded`; no partial history is returned |
+| A supplied `FeedbackManager` does not register `FEEDBACK_TYPES` | `invalid_contract` when `AGModelSelect` is created |
 
 Error messages never include stored payloads.
 
+## Record types
+
+`agmodelselect.FEEDBACK_TYPES` declares both record types to Feedback Manager:
+
+- **`agmodelselect.outcome`:** category `completion` or `failure`, target type
+  `agmodelselect.deployment`, and the outcome payload model.
+- **`agmodelselect.selection`:** category `model_selection`, target type
+  `agmodelselect.selection`, and the stored decision model.
+
+Feedback Manager then enforces them for every writer: it rejects a malformed payload or a
+category or target type the record type does not allow, and it stops a redaction policy from
+adding, removing, or changing any payload field. A redaction policy may add other fields; they
+are ignored when records are read.
+
 ## Idempotency
 
-Feedback Manager returns the stored record when an `idempotency_key` is reused. AGModelSelect
-accepts that record as a replay only when it describes the same logical operation:
+Feedback Manager compares a submission with the record already stored under its
+`idempotency_key`. It returns the stored record only when the source, category, record type,
+target, and every payload field are the same; anything else is a `conflict`, so a reused key
+never returns an unrelated record as success. Concurrent submissions with the same key store one
+record.
 
-- **Outcomes:** the same deployment key, task, outcome, and source. `observed_at` and the other
-  fields may differ between retries; the first stored report wins.
-- **Selection records:** the same task, strategy, selected deployment, ranked and rejected
-  deployments, and feedback influence. When `selection_id` is given explicitly, it must also match.
-
-Anything else returns `conflict`, so a reused key can never return an unrelated record as success.
-Concurrent submissions with the same key store one record.
+- **Outcomes:** `OutcomeReceipt.replayed` is true for a replay. Only `observed_at` may differ
+  between retries; the stored observation time wins.
+- **Selection records:** with a key and no explicit `selection_id`, the ID is derived from the
+  key, so retrying `SelectionRecordRequest(result=..., idempotency_key=...)` returns the stored
+  record with `replayed=True`. An explicit `selection_id` must match the stored one.
 
 ## Loading history
 
 `load_history` returns, for each deployment, up to `limit_per_deployment` of its most recently
 reported **admissible** outcomes, for the registered deployments or the `keys` you name.
-Admissible means received, acknowledged, handled, or resolved. Rejected (retracted), cancelled, and
-expired records are skipped before the limit is applied, so newer withdrawn records never push
-older valid outcomes out. Set `observed_after` to bound the observation window in the store query.
+Admissible means received, acknowledged, handled, or resolved. Feedback Manager filters out
+rejected (retracted), cancelled, and expired records before the limit is applied, so newer
+withdrawn records never push older valid outcomes out. Set `observed_after` to bound the
+observation window in the store query.
+
+Deployments are read with Feedback Manager's grouped query, up to 1,000 deployments per call, in
+key order. A store designed for scale answers each group in one round trip; the in-memory store
+reads the targets one after another. The result and any limit error do not depend on
+registration order.
 
 Records that are not valid outcomes are skipped and counted in `FeedbackHistory.invalid_records`:
 malformed payloads, records whose target does not match the payload, and records whose Feedback
 Manager category contradicts the outcome (a success must be a `completion`, a failure a
 `failure`). They never affect ranking.
 
-`max_observations` (default 100,000, at most 1,000,000) caps the whole snapshot. Deployments are
-queried one at a time in key order, so the result and any limit error do not depend on registration
-order or concurrency. If the admissible outcomes would exceed the cap, the call fails with
-`limit_exceeded` instead of returning a truncated snapshot; narrow `keys`, lower
-`limit_per_deployment`, or raise `max_observations`. A returned `FeedbackHistory` is always
-complete for the limits requested. If loading history fails, the application decides whether to
-select without history.
+`max_observations` (default 100,000, at most 1,000,000) caps the whole snapshot. If the
+admissible outcomes would exceed it, the call fails with `limit_exceeded` instead of returning a
+truncated snapshot; narrow `keys`, lower `limit_per_deployment`, or raise `max_observations`. A
+returned `FeedbackHistory` is always complete for the limits requested. If loading history fails,
+the application decides whether to select without history.
 
 Outcomes keep `latency_ms` and `cost` as provenance; ranking uses only the outcome, quality, and
 confidence. Latency and cost rankings come from deployment profiles and evidence.
 
 ## Configuration
 
-`AGModelSelect()` creates an in-memory `FeedbackManager()`. To share a store, use persistence,
-or attach Feedback Manager's own integrations, pass a configured instance:
+`AGModelSelect()` creates an in-memory Feedback Manager that registers `FEEDBACK_TYPES`. To share
+a store, use persistence, or attach Feedback Manager's own integrations, pass a configured
+instance that registers them too:
 
 ```python
 from feedback_manager import FeedbackManager, FeedbackManagerConfig
 
-manager = FeedbackManager(FeedbackManagerConfig(store=my_store))
+from agmodelselect import FEEDBACK_TYPES, AGModelSelect, RegistrySettings
+
+manager = FeedbackManager(
+    FeedbackManagerConfig(store=my_store, feedback_types={**FEEDBACK_TYPES, **my_types})
+)
 runtime = AGModelSelect(RegistrySettings(feedback_manager=manager))
 ```
 
@@ -136,46 +161,67 @@ filtered by its `feedback_type` query, so other records under the same target ar
 ## Learning with LearnWeave
 
 Selection uses only the exact-task, exact-deployment history described above. Turning outcomes
-into reusable LearnWeave experiences is a separate, opt-in step that never runs unless you set it
-up. `agmodelselect.learning` provides the two pieces Feedback Manager's `LearnWeaveFeedbackBridge`
-needs; you own the LearnWeave instance, its governance, and the subscription:
+into LearnWeave experiences is a separate, opt-in step that never runs unless you set it up.
+`agmodelselect.learning.outcome_learning` configures Feedback Manager's template scope resolver
+and structured mapper for outcome records; you own the LearnWeave instance, its governance, and
+the subscription:
 
 ```python
-from feedback_manager import FeedbackManager
 from feedback_manager.learning import LearnWeaveFeedbackBridge, LearnWeaveFeedbackBridgeConfig
 from learnweave import LearnWeave
 
-from agmodelselect import AGModelSelect, RegistrySettings
-from agmodelselect.learning import OutcomeExperienceMapper, OutcomeScopeConfig, OutcomeScopeResolver
+from agmodelselect.learning import OutcomeLearningConfig, outcome_learning
 
-manager = FeedbackManager()
-runtime = AGModelSelect(RegistrySettings(feedback_manager=manager))
-
+learning = outcome_learning(OutcomeLearningConfig(tenant_id="acme"))
 async with LearnWeave() as learnweave:
-    bridge = LearnWeaveFeedbackBridge(
-        LearnWeaveFeedbackBridgeConfig(
-            learnweave=learnweave,
-            scope_resolver=OutcomeScopeResolver(OutcomeScopeConfig(tenant_id="acme")),
-            mapper=OutcomeExperienceMapper(),
+    manager.subscribe(
+        LearnWeaveFeedbackBridge(
+            LearnWeaveFeedbackBridgeConfig(
+                learnweave=learnweave,
+                scope_resolver=learning.scope_resolver,
+                mapper=learning.mapper,
+            )
         )
     )
-    manager.subscribe(bridge)
     ...  # report outcomes as usual
 ```
 
-- **Scope:** each valid outcome becomes a success or failure experience in the namespace
-  `agmodelselect:task:<task>` (or `agmodelselect:untasked`) of your tenant, so tasks never share
-  experiences.
-- **Provenance:** the experience references the Feedback Manager record and keeps the deployment
-  target (model ID, version, deployment, task) and observation time.
+- **Scope:** each outcome becomes an experience in the namespace `agmodelselect:task:<task>` (or
+  `agmodelselect:untasked`) of your tenant, so tasks never share experiences.
+- **Structure:** the experience's outcome comes from the record's category; `quality`,
+  `confidence`, and `latency_ms` become metrics; and its `subject` is the deployment target,
+  `<model id>/<version>/<deployment>/<task>`, so patterns are learned per exact deployment.
+- **Provenance:** the experience references the Feedback Manager record and keeps the source and
+  observation time.
 - **Lifecycle:** retracting, cancelling, or expiring the outcome retracts the experience.
-- **Quarantine:** selection records, malformed outcomes, outcomes whose category contradicts the
-  payload, and tasks too long for a namespace are not learned.
+- **Quarantine:** selection records and tasks that cannot form a namespace (containing `:`, or
+  too long) are not learned.
 - **Failure isolation:** the bridge is a Feedback Manager subscriber. With Feedback Manager's
-  default best-effort policy, a LearnWeave failure is logged and the outcome is still stored.
+  best-effort failure policy, a LearnWeave failure is reported and the outcome is still stored.
 
-Nothing learned flows back into selection: experiences are not eligibility or ranking inputs, and
-outcomes are never transferred to another version.
+LearnWeave promotes knowledge only after its own evidence and governance checks, for example
+corroboration from independent sources and human review. Read active knowledge per deployment
+with Feedback Manager's `LearnedKnowledgeReader`, using the deployment targets as subjects:
+
+```python
+from feedback_manager.learning import (
+    LearnedKnowledgeReader,
+    LearnedKnowledgeReaderConfig,
+    LearnedKnowledgeRequest,
+)
+
+reader = LearnedKnowledgeReader(LearnedKnowledgeReaderConfig(learnweave=learnweave))
+learned = await reader.learned(
+    LearnedKnowledgeRequest(
+        tenant_id="acme", namespace="agmodelselect:task:chat", subjects=frozenset({"chat/2//chat"})
+    )
+)
+```
+
+Learned knowledge is not a selection input. It is a statistical association drawn from the same
+outcomes that exact-task history already ranks on, its confidence measures trust in the claim
+rather than a success rate, and outcomes are never transferred to another version. Use it for
+review, reporting, and deciding which deployments to register or retire.
 
 ## Observability with AGXAI
 

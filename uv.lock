@@ -47,7 +47,7 @@ types = [
 [package.metadata]
 requires-dist = [
     { name = "agxai", specifier = ">=2.0.2,<3" },
-    { name = "feedback-manager", specifier = ">=0.4.1,<0.5" },
+    { name = "feedback-manager", specifier = ">=0.4.2,<0.5" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },
 ]
 
@@ -385,7 +385,7 @@ wheels = [
 
 [[package]]
 name = "feedback-manager"
-version = "0.4.1"
+version = "0.4.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "agxai" },
@@ -394,9 +394,9 @@ dependencies = [
     { name = "pydantic-core" },
     { name = "structlog" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/46/ab/e4108cc42463db51f09beb4486ce58fc3eb3c4f361febd6219711953b0a5/feedback_manager-0.4.1.tar.gz", hash = "sha256:aee1da9fdca45e915c8a943bec82e986ed927d933953231e2f52f3ed62e1e78c", size = 1885790, upload-time = "2026-12-26T15:44:45.094Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e0/d3/cc7a323f9ff9479cce172095ff8f15feea206d9fb707ef0cdb2c1c785f54/feedback_manager-0.4.2.tar.gz", hash = "sha256:d9ba64a8df49a2a078121780459ae4e2f874b37b548170c0dc9968a50fc9e61e", size = 1917742, upload-time = "2026-12-27T07:03:22.009Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1d/4f/2b95200ebcd46d235c042b1cb9d9e94b0f5d9a9f88eedb1261523c603735/feedback_manager-0.4.1-py3-none-any.whl", hash = "sha256:4cdddef9ef80d05a526e28e30c07250ccb17ebb154ea51422d5841bd79d63249", size = 121069, upload-time = "2026-12-26T15:44:42.658Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/91/9c9c763be852cb2ad8279dc76ec77371bc1a65084e3fedb41ff0c4308e7a/feedback_manager-0.4.2-py3-none-any.whl", hash = "sha256:96d56bf71b4fdaf4c95009879cad6d071aff9a433a78d33faf0aa0b689c6d49e", size = 136409, upload-time = "2026-12-27T07:03:19.654Z" },
 ]
 
 [[package]]
