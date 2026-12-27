@@ -175,9 +175,7 @@ async with LearnWeave() as learnweave:
   default best-effort policy, a LearnWeave failure is logged and the outcome is still stored.
 
 Nothing learned flows back into selection: experiences are not eligibility or ranking inputs, and
-outcomes are never transferred to another version. Semantic retrieval of past experience through
-RetrievalLoom is not part of selection, because textual similarity is not evidence of a
-deployment's quality; query LearnWeave directly if your application needs it.
+outcomes are never transferred to another version.
 
 ## Observability with AGXAI
 

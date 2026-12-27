@@ -31,8 +31,7 @@ its own frameworks and provider SDKs; AGModelSelect never imports them.
 | [`feedback-manager`](https://pypi.org/project/feedback-manager/) | `>=0.4.1,<0.5` | Stores selection decisions and execution outcomes for [outcome feedback](../guide/feedback.md); in memory by default |
 | [`pydantic`](https://pypi.org/project/pydantic/) | `>=2.14.4,<3` | Validated, immutable request and response contracts |
 
-Feedback Manager also depends on LearnWeave, which brings in RetrievalLoom, so those are
-installed too. `import agmodelselect` loads none of LearnWeave, RetrievalLoom, or AGXAI: only the
+`import agmodelselect` loads neither LearnWeave nor AGXAI: only the
 opt-in modules `agmodelselect.learning` (the [LearnWeave bridge](../guide/feedback.md#learning-with-learnweave))
 and `agmodelselect.observability` (the AGXAI recorder) import them.
 
